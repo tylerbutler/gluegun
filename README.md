@@ -131,11 +131,17 @@ import gluegun/client
 
 fn fetch_json(conn, path, timeout) {
   client.new(http.Get, path)
-  |> client.with_header(name: "accept", value: "application/json")
+  |> client.add_header(name: "accept", value: "application/json")
   |> client.with_timeout(timeout: timeout)
   |> client.send(connection: conn)
 }
 ```
+Use `client.add_header` to append a header, including duplicates. Use
+`client.set_header` to remove all case-insensitive matches and append the
+supplied pair. Both keep the original name and value for dispatch validation.
+`client.with_header` is a deprecated append alias. `client.add_headers` appends
+a list; `client.with_headers` replaces the whole list.
+
 `client.with_timeout` sets one budget for the full exchange, from dispatch to
 the last body chunk. Informational responses and body chunks do not restart
 it, and `Infinity` has no limit. If the budget has already expired, including

@@ -26,9 +26,9 @@ pub fn main() -> Nil {
           io.println("protocol: " <> protocol_to_string(protocol))
 
           client.new(http.Post, path)
-          |> client.with_header(name: "content-type", value: "application/json")
-          |> client.with_header(name: "accept", value: "application/json")
-          |> client.with_header(
+          |> client.add_header(name: "content-type", value: "application/json")
+          |> client.add_header(name: "accept", value: "application/json")
+          |> client.add_header(
             name: "user-agent",
             value: "gluegun-json-post/0.1.0",
           )

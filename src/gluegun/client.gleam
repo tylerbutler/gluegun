@@ -32,6 +32,7 @@ import gleam/http/response as http_response
 import gleam/list
 import gleam/option.{type Option}
 import gleam/result
+import gleam/string
 import gluegun/connection.{type Connection, type Timeout}
 import gluegun/error
 import gluegun/fin
@@ -97,13 +98,53 @@ pub fn new(method: http.Method, path: String) -> Request {
   )
 }
 
-/// Append a single request header.
-pub fn with_header(
+/// Append a single request header, preserving duplicates.
+///
+/// The name and value are kept as supplied until dispatch validation.
+pub fn add_header(
   request: Request,
   name name: String,
   value value: String,
 ) -> Request {
   Request(..request, headers: list.append(request.headers, [#(name, value)]))
+}
+
+/// Replace all request headers with this name, then append the supplied pair.
+///
+/// ASCII header names match case-insensitively. Other headers keep their
+/// order, spelling, and values. The supplied name and value are kept unchanged
+/// for dispatch validation; this builder does not validate headers.
+pub fn set_header(
+  request: Request,
+  name name: String,
+  value value: String,
+) -> Request {
+  let target = header_name_key(name)
+  let headers =
+    list.filter(request.headers, fn(header) {
+      header_name_key(header.0) != target
+    })
+  Request(..request, headers: list.append(headers, [#(name, value)]))
+}
+
+fn header_name_key(name: String) -> String {
+  // Only ASCII names can have equal byte and grapheme counts.
+  case string.byte_size(name) == string.length(name) {
+    True -> string.lowercase(name)
+    False -> name
+  }
+}
+
+/// Append a single request header, preserving duplicates.
+///
+/// Use `add_header` for append or `set_header` for replacement by name.
+@deprecated("Use add_header to append or set_header to replace by name.")
+pub fn with_header(
+  request: Request,
+  name name: String,
+  value value: String,
+) -> Request {
+  add_header(request, name: name, value: value)
 }
 
 /// Append request headers.

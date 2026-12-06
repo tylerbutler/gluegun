@@ -51,6 +51,20 @@ pub type Request
 
 ## Functions
 
+### `add_header`
+
+Append a single request header, preserving duplicates.
+
+ The name and value are kept as supplied until dispatch validation.
+
+```gleam
+pub fn add_header(
+  Request,
+  name: String,
+  value: String
+) -> Request
+```
+
 ### `add_headers`
 
 Append request headers.
@@ -178,6 +192,22 @@ pub fn send(
 ) -> Result(response.Response(BitArray), error.GluegunError)
 ```
 
+### `set_header`
+
+Replace all request headers with this name, then append the supplied pair.
+
+ ASCII header names match case-insensitively. Other headers keep their
+ order, spelling, and values. The supplied name and value are kept unchanged
+ for dispatch validation; this builder does not validate headers.
+
+```gleam
+pub fn set_header(
+  Request,
+  name: String,
+  value: String
+) -> Request
+```
+
 ### `with_body`
 
 Replace the request body.
@@ -191,7 +221,13 @@ pub fn with_body(
 
 ### `with_header`
 
-Append a single request header.
+Append a single request header, preserving duplicates.
+
+ Use `add_header` for append or `set_header` for replacement by name.
+
+:::caution[Deprecated]
+Use add_header to append or set_header to replace by name.
+:::
 
 ```gleam
 pub fn with_header(
