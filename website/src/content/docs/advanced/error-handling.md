@@ -3,7 +3,7 @@ title: Error Handling
 description: Use the GluegunError values that public operations return.
 ---
 
-Gluegun does not throw. Each operation that has an effect, such as opening a connection, sending a request, waiting for a message, or sending a WebSocket frame, returns `Result(_, error.GluegunError)`. Pure builders and accessors return plain values. Only `response.body_text` decodes the body (as UTF-8); `response.body` always returns the raw bytes.
+Gluegun does not throw. Most operations that have an effect, such as opening a connection, sending a request, waiting for a message, or sending a WebSocket frame, return `Result(_, error.GluegunError)`. The detailed WebSocket upgrade helpers return `websocket.UpgradeError` instead, so they can retain rejected HTTP status and headers. Pure builders and accessors return plain values. Only `response.body_text` decodes the body (as UTF-8); `response.body` always returns the raw bytes.
 
 To handle a failure, pattern match on the variants that are important to your application, and keep a fallback for unexpected Erlang or decode errors:
 
@@ -57,6 +57,12 @@ A returned error does not always mean that Gun is finished. Once a high-level `c
 When the helper rejects a push, it also cancels and drains the promised stream. Cleanup does the same for each push still queued for the failed stream.
 
 Cleanup preserves concurrent streams and connection-level messages. It does not close the shared connection or flush all of its messages. Gun processes cancellation asynchronously; messages in transit can arrive after the drain. The high-level helper does not return the failed stream handle. For strict mailbox isolation, use low-level stream ownership in a separate receiving process.
+
+For WebSocket upgrade rejection, the detailed helpers distinguish a cleaned
+`Rejected` response from `RejectionCleanupFailed`. Both retain the status and
+headers. Cleanup can time out when finite flow stalls the response; the
+low-level caller remains responsible for the connection and any later stream
+messages. See [Rejected upgrades](/guides/websockets/#rejected-upgrades).
 
 ## Error variants
 
