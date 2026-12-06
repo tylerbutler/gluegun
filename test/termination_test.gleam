@@ -1,3 +1,4 @@
+import gleam/erlang/process
 import gluegun/connection
 import gluegun/error
 import gluegun/tls
@@ -103,6 +104,34 @@ pub fn failed_connect_preserves_timeout_and_releases_stalled_tls_test() -> Nil {
         })
       let assert True = elapsed >= 450 && elapsed < 1500
       result
+    })
+  Nil
+}
+
+pub fn failed_scoped_setup_skips_callback_and_releases_stalled_tls_test() -> Nil {
+  let assert Ok(Nil) =
+    with_stalled_tls(fn(port) {
+      let called = process.new_subject()
+      let result =
+        websocket.with_socket(
+          host: "127.0.0.1",
+          port: port,
+          path: "/",
+          options: websocket.options()
+            |> websocket.with_connect_options(
+              connection.options()
+              |> connection.with_tls_options(stalled_tls_options())
+              |> connection.with_tls_handshake_timeout(connection.infinity()),
+            )
+            |> websocket.with_timeout(timeout(500)),
+          callback: fn(_) {
+            process.send(called, Nil)
+            Ok(Nil)
+          },
+        )
+      let assert Error(error.Timeout) = result
+      let assert Error(Nil) = process.receive(called, within: 0)
+      Ok(Nil)
     })
   Nil
 }

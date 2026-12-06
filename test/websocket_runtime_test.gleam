@@ -408,6 +408,57 @@ pub fn zero_upgrade_budget_does_not_consume_a_queued_upgrade_test() -> Nil {
   Nil
 }
 
+pub fn exhausted_setup_does_not_poll_a_queued_upgrade_test() -> Nil {
+  let #(connection, stream, _) = incoming_upgrade()
+  let assert Error(error.Timeout) =
+    websocket.await_upgrade_until(
+      connection,
+      stream,
+      connection.deadline(timeout(0)),
+    )
+  let assert Ok(message.Upgrade(_, _)) =
+    message.await(connection, stream, timeout(0))
+  Nil
+}
+
+pub fn exhausted_setup_does_not_dispatch_an_upgrade_test() -> Nil {
+  let connection = current_connection()
+  let assert Error(error.Timeout) =
+    websocket.upgrade_before_deadline(
+      connection,
+      connection.Http1,
+      "/",
+      websocket.options(),
+      connection.deadline(timeout(0)),
+    )
+  let assert True = no_cast()
+  Nil
+}
+
+pub fn upgrade_uses_the_remaining_setup_budget_test() -> Nil {
+  let assert Ok(Nil) =
+    with_server("deadline", fn(port) {
+      let assert Ok(connection) = open(port, 0)
+      let deadline = connection.deadline(timeout(600))
+      process.sleep(350)
+      let #(result, elapsed) =
+        timed(fn() {
+          websocket.upgrade_before_deadline(
+            connection,
+            connection.Http1,
+            "/",
+            websocket.options(),
+            deadline,
+          )
+        })
+      let cleanup = connection.terminate(connection)
+      let assert Error(error.Timeout) = result
+      let assert True = elapsed >= 150 && elapsed < 500
+      cleanup
+    })
+  Nil
+}
+
 pub fn connect_forces_http1_and_zero_retry_after_caller_options_test() -> Nil {
   let assert Ok(retries) = connection.retry_count(7)
   let options =

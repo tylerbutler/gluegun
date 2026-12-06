@@ -20,6 +20,11 @@ record fields, or documented behavior as major-release changes. New functions
 and compatible options require a minor release. Bug fixes and documentation
 corrections require a patch release.
 
+The correction to the WebSocket setup timeout in issue #202 is a narrow 1.x
+exception: readiness and upgrade share one budget instead of each receiving
+the full timeout. Some connections that previously succeeded can now return
+`Timeout`. This exception does not change the other compatibility guarantees.
+
 The root `gluegun` facade supports a complete basic HTTP lifecycle. Use the
 named modules for request customization, streaming, and WebSockets.
 

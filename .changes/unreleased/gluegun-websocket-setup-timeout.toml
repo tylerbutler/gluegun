@@ -1,0 +1,10 @@
+package = "gluegun"
+kind = "Fixed"
+body = '''
+WebSocket readiness and upgrade now share one setup timeout.
+
+The setup budget starts before the connection opens. Connections that used
+to exceed the configured timeout across both steps can now return `Timeout`.
+Default receives and close keep their separate configured budgets. This is a
+narrow 1.x stability-policy exception.
+'''
