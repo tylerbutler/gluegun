@@ -154,6 +154,12 @@ Open a Gun connection, perform a WebSocket upgrade, and return a reusable
  returned `Socket` and must eventually call `close`
  (or use `with_socket` for scoped cleanup).
 
+ One monotonic setup budget starts just before opening the connection and
+ covers readiness and upgrade. `Infinity` permits an unlimited wait.
+ Local preparation, mailbox scans, scheduling, and cleanup can add elapsed
+ time. Failed setup retains its original error while termination uses a
+ separate supervisor-stop allowance.
+
  Defaults to HTTP/1.1; HTTP/2 is rejected with `UnsupportedFeature`
  because Gun does not support WebSocket over HTTP/2.
  An explicit upgrade `with_keepalive` setting takes precedence over
@@ -618,7 +624,9 @@ pub fn with_subprotocols(
 
 ### `with_timeout`
 
-Set the timeout for connection readiness, upgrade, default receives, and close.
+Set one setup timeout for connection readiness and upgrade.
+
+ Default receives and close each use the configured timeout separately.
 
  Use `receive_frame_within` or `receive_app_frame_within` to override one
  receive without changing the setup or close timeout.

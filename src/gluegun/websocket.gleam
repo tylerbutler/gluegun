@@ -227,7 +227,9 @@ pub fn with_upgrade_options(
   Options(..options, upgrade_options: upgrade)
 }
 
-/// Set the timeout for connection readiness, upgrade, default receives, and close.
+/// Set one setup timeout for connection readiness and upgrade.
+///
+/// Default receives and close each use the configured timeout separately.
 ///
 /// Use `receive_frame_within` or `receive_app_frame_within` to override one
 /// receive without changing the setup or close timeout.
@@ -284,6 +286,12 @@ pub fn upgrade_options() -> UpgradeOptions {
 /// returned `Socket` and must eventually call `close`
 /// (or use `with_socket` for scoped cleanup).
 ///
+/// One monotonic setup budget starts just before opening the connection and
+/// covers readiness and upgrade. `Infinity` permits an unlimited wait.
+/// Local preparation, mailbox scans, scheduling, and cleanup can add elapsed
+/// time. Failed setup retains its original error while termination uses a
+/// separate supervisor-stop allowance.
+///
 /// Defaults to HTTP/1.1; HTTP/2 is rejected with `UnsupportedFeature`
 /// because Gun does not support WebSocket over HTTP/2.
 /// An explicit upgrade `with_keepalive` setting takes precedence over
@@ -308,6 +316,7 @@ pub fn connect(
       ))
     Some(_) | None -> Ok(Nil)
   })
+  let deadline = connection.deadline(options.timeout)
   use opened_connection <- result.try(connection.open(
     connect_options(options),
     host: host,
@@ -315,24 +324,48 @@ pub fn connect(
   ))
 
   close_on_error(opened_connection, {
-    use protocol <- result.try(connection.await_up(
-      opened_connection,
-      options.timeout,
-    ))
-    use stream <- result.try(upgrade(
+    use wait <- result.try(remaining_setup_time(deadline))
+    use protocol <- result.try(connection.await_up(opened_connection, wait))
+    use #(stream, handshake) <- result.try(upgrade_before_deadline(
       opened_connection,
       protocol,
       path,
-      options.headers,
-      UpgradeOptions(..options.upgrade_options, keepalive: None),
-    ))
-    use handshake <- result.try(await_upgrade(
-      opened_connection,
-      stream,
-      options.timeout,
+      options,
+      deadline,
     ))
     Ok(from_upgrade(opened_connection, stream, handshake, options.timeout))
   })
+}
+
+/// Complete the upgrade within an existing setup deadline.
+@internal
+pub fn upgrade_before_deadline(
+  connection: Connection,
+  protocol: Protocol,
+  path: String,
+  options: Options,
+  deadline: Option(Int),
+) -> Result(#(Stream, Handshake), error.GluegunError) {
+  use _ <- result.try(remaining_setup_time(deadline))
+  use stream <- result.try(upgrade(
+    connection,
+    protocol,
+    path,
+    options.headers,
+    UpgradeOptions(..options.upgrade_options, keepalive: None),
+  ))
+  use handshake <- result.try(await_upgrade_until(connection, stream, deadline))
+  Ok(#(stream, handshake))
+}
+
+fn remaining_setup_time(
+  deadline: Option(Int),
+) -> Result(Timeout, error.GluegunError) {
+  let remaining = connection.remaining(deadline)
+  case Ok(remaining) == connection.milliseconds(0) {
+    True -> Error(error.Timeout)
+    False -> Ok(remaining)
+  }
 }
 
 /// Effective options: WebSockets cannot negotiate HTTP/2 or resume on retry.
@@ -593,27 +626,24 @@ pub fn await_upgrade(
   await_upgrade_until(connection, stream, connection.deadline(timeout))
 }
 
-fn await_upgrade_until(
+/// Await an upgrade using an existing deadline.
+@internal
+pub fn await_upgrade_until(
   connection: Connection,
   stream: Stream,
   deadline: Option(Int),
 ) -> Result(Handshake, error.GluegunError) {
-  case connection.expired(deadline) {
-    True -> Error(error.Timeout)
-    False -> await_upgrade_next(connection, stream, deadline)
-  }
+  use wait <- result.try(remaining_setup_time(deadline))
+  await_upgrade_next(connection, stream, deadline, wait)
 }
 
 fn await_upgrade_next(
   connection: Connection,
   stream: Stream,
   deadline: Option(Int),
+  wait: Timeout,
 ) -> Result(Handshake, error.GluegunError) {
-  use received <- result.try(ffi_ws_await(
-    connection,
-    stream,
-    connection.remaining(deadline),
-  ))
+  use received <- result.try(ffi_ws_await(connection, stream, wait))
   case received {
     message.Inform(_, _) -> await_upgrade_until(connection, stream, deadline)
     message.Response(_, _, _)
