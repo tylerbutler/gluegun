@@ -283,6 +283,13 @@ Await and collect the full response body for a stream.
  directly. The full body is held in memory; use the lower-level loop for
  very large responses.
 
+ A finite `timeout` covers the whole body collection, not each chunk.
+ At zero, one queued body message or error can be read without waiting.
+ A non-final chunk at expiry returns `Timeout`, even if a final message is
+ queued. `Infinity` waits without a deadline. A timeout does not cancel the
+ stream. Messages selected at expiry, including terminal messages and errors,
+ may already be consumed and cannot be recovered.
+
  Errors: `Timeout`, `ConnectionDown`, `ConnectionError`, `StreamError`,
  `ErlangError`.
 

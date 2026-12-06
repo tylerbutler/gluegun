@@ -353,15 +353,49 @@ await_raw(ConnPid, StreamRef, Timeout) ->
 
 await_body(ConnPid, StreamRef, Timeout) ->
     with_normalize(stream_erlang, fun() ->
-        case gun:await_body(ConnPid, StreamRef, timeout_to_gun(Timeout)) of
-            {ok, Body} -> {ok, iolist_to_binary(Body)};
-            %% Gun returns the collected body plus trailers when the response
-            %% ends with a trailer frame. Only the body crosses the boundary
-            %% here; use `message.await` to read trailers.
-            {ok, Body, _Trailers} -> {ok, iolist_to_binary(Body)};
-            Other -> Other
+        {Deadline, PollAtZero} = case timeout_to_gun(Timeout) of
+            infinity -> {infinity, false};
+            Milliseconds -> {monotonic_milliseconds() + Milliseconds, Milliseconds =:= 0}
+        end,
+        Monitor = erlang:monitor(process, ConnPid),
+        try await_body_receive(ConnPid, StreamRef, Monitor, Deadline, [], PollAtZero)
+        after erlang:demonitor(Monitor, [flush])
         end
     end).
+
+await_body_receive(ConnPid, StreamRef, Monitor, Deadline, Chunks, PollAtZero) ->
+    Remaining = lifecycle_remaining(Deadline),
+    case {PollAtZero, Remaining} of
+        {false, 0} -> {error, timeout};
+        _ -> await_body_message(ConnPid, StreamRef, Monitor, Deadline, Chunks, PollAtZero)
+    end.
+
+await_body_message(ConnPid, StreamRef, Monitor, Deadline, Chunks, PollAtZero) ->
+    receive
+        {gun_data, ConnPid, StreamRef, nofin, Data} ->
+            Chunk = <<Data/binary>>,
+            await_body_receive(ConnPid, StreamRef, Monitor, Deadline, [Chunk | Chunks], false);
+        {gun_data, ConnPid, StreamRef, fin, Data} ->
+            body_result(Deadline, PollAtZero,
+                fun() -> {ok, iolist_to_binary(lists:reverse([<<Data/binary>> | Chunks]))} end);
+        {gun_trailers, ConnPid, StreamRef, _Trailers} ->
+            body_result(Deadline, PollAtZero,
+                fun() -> {ok, iolist_to_binary(lists:reverse(Chunks))} end);
+        {gun_error, ConnPid, StreamRef, Reason} ->
+            body_result(Deadline, PollAtZero, fun() -> {error, {stream_error, Reason}} end);
+        {gun_error, ConnPid, Reason} ->
+            body_result(Deadline, PollAtZero, fun() -> {error, {connection_error, Reason}} end);
+        {'DOWN', Monitor, process, ConnPid, Reason} ->
+            body_result(Deadline, PollAtZero, fun() -> {error, {down, Reason}} end)
+    after lifecycle_remaining(Deadline) ->
+        {error, timeout}
+    end.
+
+body_result(Deadline, PollAtZero, Result) ->
+    case {PollAtZero, lifecycle_remaining(Deadline)} of
+        {false, 0} -> {error, timeout};
+        _ -> Result()
+    end.
 
 cancel(ConnPid, StreamRef) ->
     with_normalize(stream, fun() ->

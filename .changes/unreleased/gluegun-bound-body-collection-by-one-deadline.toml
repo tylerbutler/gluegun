@@ -1,0 +1,10 @@
+package = "gluegun"
+kind = "Fixed"
+body = '''
+Body collection now uses one timeout for the full response.
+
+`message.await_body` no longer restarts a finite timeout for each chunk. A
+slow response can now return `Timeout` even when each chunk arrives within
+the old per-chunk limit. Choose a suitable total budget or use `message.await`
+when you need a per-chunk idle timeout.
+'''

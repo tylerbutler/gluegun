@@ -2,7 +2,57 @@
 
 -export([incoming/2, flush_fixture/0, assert_flush/2, with_response/2,
     no_cast/0, monotonic_pair/0, timed_upgrade/3, with_ws_mailbox/1,
-    with_connection/2, with_http1_replacement_server/1, release_remainder/1]).
+    with_connection/2, with_http1_replacement_server/1, release_remainder/1,
+    with_paced_body/2, start_paced_body/1]).
+
+with_paced_body(Trailers, Callback) ->
+    {ok, Listener} = gen_tcp:listen(0, [binary, {active, false},
+        {ip, {127, 0, 0, 1}}, {reuseaddr, true}]),
+    {ok, {_, Port}} = inet:sockname(Listener),
+    {Server, Monitor} = spawn_monitor(fun() ->
+        {ok, Socket} = gen_tcp:accept(Listener, 2000),
+        try
+            read_headers(Socket, <<>>),
+            ok = gen_tcp:send(Socket,
+                <<"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n">>),
+            receive start -> ok after 2000 -> error(no_body_start) end,
+            paced_body(Socket, [<<0>>, <<255>>, <<1>>, <<128>>, <<2>>, <<3>>]),
+            case Trailers of
+                true -> gen_tcp:send(Socket, <<"0\r\nX-End: yes\r\n\r\n">>);
+                false -> gen_tcp:send(Socket, <<"0\r\n\r\n">>)
+            end,
+            {error, closed} = gen_tcp:recv(Socket, 0, 3000)
+        after gen_tcp:close(Socket)
+        end
+    end),
+    try
+        Result = Callback(Port, Server),
+        case Result of
+            {error, _} -> Result;
+            {ok, nil} ->
+                receive
+                    {'DOWN', Monitor, process, Server, normal} -> Result;
+                    {'DOWN', Monitor, process, Server, Reason} ->
+                        {error, {erlang_error, gleam@string:inspect({paced_peer_failed, Reason})}}
+                after 4000 ->
+                    {error, {erlang_error, <<"paced peer completion timeout">>}}
+                end
+        end
+    after
+        gen_tcp:close(Listener),
+        stop_server(Server, Monitor)
+    end.
+
+start_paced_body(Server) ->
+    Server ! start,
+    nil.
+
+paced_body(_Socket, []) -> ok;
+paced_body(Socket, [Byte | Rest]) ->
+    case gen_tcp:send(Socket, [<<"1\r\n">>, Byte, <<"\r\n">>]) of
+        ok -> timer:sleep(120), paced_body(Socket, Rest);
+        {error, closed} -> ok
+    end.
 
 %% Only resource cleanup uses the FFI here; the callback exercises public
 %% Gleam operations. Clean up even if an assertion fails midway through.

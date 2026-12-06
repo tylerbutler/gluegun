@@ -48,6 +48,10 @@ pub fn await_body_zero_test() -> Nil {
   accepted(Body, finite(0))
 }
 
+pub fn await_body_zero_accepts_queued_trailers_test() -> Nil {
+  accepted(BodyTrailers, finite(0))
+}
+
 pub fn await_body_max_test() -> Nil {
   accepted(Body, finite(4_294_967_295))
 }
@@ -62,6 +66,25 @@ pub fn await_body_negative_test() -> Nil {
 
 pub fn await_body_above_max_test() -> Nil {
   rejected(Body, 4_294_967_296)
+}
+
+pub fn await_body_zero_stops_after_a_non_final_chunk_test() -> Nil {
+  use connection, stream <- with_body_sequence(False)
+  let assert Error(error.Timeout) =
+    message.await_body(connection, stream, finite(0))
+  Nil
+}
+
+pub fn await_body_infinity_collects_queued_chunks_test() -> Nil {
+  use connection, stream <- with_body_sequence(True)
+  let assert Ok(<<0, 255, 1, 128>>) =
+    message.await_body(connection, stream, connection.infinity())
+  Nil
+}
+
+pub fn await_body_rejects_a_final_chunk_queued_after_expiry_test() -> Nil {
+  let assert Error(error.Timeout) = suspended_body_result()
+  Nil
 }
 
 pub fn ws_await_zero_test() -> Nil {
@@ -124,6 +147,10 @@ fn accepted(kind: Fixture, timeout: connection.Timeout) -> Nil {
         message.await_body(connection, stream, timeout)
       Nil
     }
+    BodyTrailers -> {
+      let assert Ok(<<>>) = message.await_body(connection, stream, timeout)
+      Nil
+    }
     Websocket -> {
       let assert Ok(message.WebSocket(message.Text("hello"))) =
         ws_await(connection, stream, timeout)
@@ -151,6 +178,11 @@ fn rejected(kind: Fixture, value: Int) -> Nil {
         message.await_body(connection, stream, timeout)
       Nil
     }
+    BodyTrailers -> {
+      let assert Error(error.InvalidOptions(_)) =
+        message.await_body(connection, stream, timeout)
+      Nil
+    }
     Websocket -> {
       let assert Error(error.InvalidOptions(_)) =
         ws_await(connection, stream, timeout)
@@ -163,6 +195,7 @@ type Fixture {
   Up
   Message
   Body
+  BodyTrailers
   Websocket
 }
 
@@ -175,6 +208,15 @@ fn with_fixture(
   consumed: Bool,
   callback: fn(connection.Connection, request.Stream) -> Nil,
 ) -> Nil
+
+@external(erlang, "gluegun_timeout_test", "with_body_sequence")
+fn with_body_sequence(
+  final_consumed: Bool,
+  callback: fn(connection.Connection, request.Stream) -> Nil,
+) -> Nil
+
+@external(erlang, "gluegun_timeout_test", "suspended_body_result")
+fn suspended_body_result() -> Result(BitArray, error.GluegunError)
 
 @external(erlang, "gluegun_ffi", "ws_await")
 fn ws_await(

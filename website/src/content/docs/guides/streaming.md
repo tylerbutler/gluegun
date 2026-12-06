@@ -88,6 +88,14 @@ arrive instead of collecting the full body.
 
 `message.await_body` collects all body chunks into one `BitArray` in memory. Call it only after you receive `message.Response(fin.NoFin, ...)` (for example, from a previous `message.await`). It stops at `Data(fin.Fin, ...)` or `Trailers(...)` and discards trailer headers. After `Response(fin.Fin, ...)`, the response is complete and there is no body to await. For very large responses, or responses without a known size, write your own loop with `message.await`. Then you can apply backpressure or send the body to a different location.
 
+Its finite timeout is one budget for the full body, not a fresh timeout for
+each chunk. At zero, it can read one queued body message or error; a non-final
+chunk returns `Timeout` even if a final message is queued. `Infinity` has no
+deadline. A timeout does not cancel the stream. Messages selected at expiry,
+including terminal messages and errors, may already be consumed and cannot be
+recovered. Cancel the stream or terminate the connection when abandoning it.
+The budget does not limit the number of bytes collected.
+
 ## Stream control
 
 When you read messages yourself, you also decide what happens to the stream:
