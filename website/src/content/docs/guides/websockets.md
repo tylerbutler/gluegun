@@ -201,6 +201,13 @@ WebSocket upgrades have no request body. A positive `Content-Length` returns
 Remove a positive length when you reuse headers from an HTTP request with a body.
 Ordinary HTTP requests with bodies still accept a positive length.
 
+Gun supplies `connection`, `upgrade`, `sec-websocket-key`,
+`sec-websocket-version`, `sec-websocket-protocol`, and
+`sec-websocket-extensions`. Do not pass these headers to an upgrade; Gluegun
+returns `InvalidOptions` before sending it. Use `websocket.with_subprotocols`
+and `websocket.with_compress` for protocol and compression negotiation.
+Headers such as `authorization` and `origin` are allowed.
+
 The process that calls this example must also have opened `conn`, so it can
 receive readiness through `connection.await_up`.
 

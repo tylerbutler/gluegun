@@ -312,6 +312,56 @@ pub fn offers_one_subprotocol_on_the_wire_test() -> Nil {
   subprotocol_scenario("single_protocol", ["chat"], "chat")
 }
 
+pub fn upgrade_sends_custom_headers_and_builder_negotiation_on_the_wire_test() -> Nil {
+  let assert Ok(Nil) =
+    with_server("custom_headers", fn(port) {
+      let assert Ok(socket) =
+        websocket.connect(
+          host: "127.0.0.1",
+          port: port,
+          path: "/",
+          options: websocket.options()
+            |> websocket.with_timeout(timeout(500))
+            |> websocket.with_headers([
+              #("Authorization", "example"),
+              #("Origin", "https://example.com"),
+              #("X-Custom", "value"),
+            ])
+            |> websocket.with_upgrade_options(
+              websocket.upgrade_options()
+              |> websocket.with_subprotocols(["chat"])
+              |> websocket.with_compress(True),
+            ),
+        )
+      let assert Some("chat") = websocket.selected_subprotocol(socket)
+      websocket.close(socket)
+    })
+  Nil
+}
+
+pub fn forbidden_upgrade_header_sends_no_wire_request_test() -> Nil {
+  let assert Ok(Nil) =
+    with_server("no_upgrade_request", fn(port) {
+      let assert Ok(opened) =
+        connection.options()
+        |> connection.with_protocols([connection.Http1])
+        |> connection.open(host: "127.0.0.1", port: port)
+      let assert Ok(protocol) = connection.await_up(opened, timeout(500))
+      let actual =
+        websocket.upgrade(
+          opened,
+          protocol,
+          "/",
+          [#("Origin", "https://example.com"), #("Upgrade", "h2c")],
+          websocket.upgrade_options(),
+        )
+      let cleanup = connection.terminate(opened)
+      let assert Error(error.InvalidOptions(_)) = actual
+      cleanup
+    })
+  Nil
+}
+
 fn subprotocol_scenario(
   mode: String,
   offered: List(String),

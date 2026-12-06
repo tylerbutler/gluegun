@@ -1,4 +1,5 @@
 import gleam/http
+import gleam/string
 import gluegun/connection
 import gluegun/error
 import gluegun/request
@@ -215,6 +216,102 @@ pub fn websocket_upgrade_preserves_normalized_headers_and_values_test() -> Nil {
 
 pub fn websocket_upgrade_rejects_positive_content_length_before_cast_test() -> Nil {
   reject_upgrade_content_length("1")
+}
+
+pub fn websocket_upgrade_rejects_connection_header_test() -> Nil {
+  reject_handshake_header("CoNnEcTiOn", "connection", "")
+}
+
+pub fn websocket_upgrade_rejects_upgrade_header_test() -> Nil {
+  reject_handshake_header("UpGrAdE", "upgrade", "")
+}
+
+pub fn websocket_upgrade_rejects_key_header_test() -> Nil {
+  reject_handshake_header("SeC-WeBsOcKeT-KeY", "sec-websocket-key", "")
+}
+
+pub fn websocket_upgrade_rejects_version_header_test() -> Nil {
+  reject_handshake_header("SeC-WeBsOcKeT-VeRsIoN", "sec-websocket-version", "")
+}
+
+pub fn websocket_upgrade_rejects_protocol_header_test() -> Nil {
+  reject_handshake_header(
+    "SeC-WeBsOcKeT-PrOtOcOl",
+    "sec-websocket-protocol",
+    "with_subprotocols",
+  )
+}
+
+pub fn websocket_upgrade_rejects_extensions_header_test() -> Nil {
+  reject_handshake_header(
+    "SeC-WeBsOcKeT-ExTeNsIoNs",
+    "sec-websocket-extensions",
+    "with_compress",
+  )
+}
+
+fn reject_handshake_header(
+  name: String,
+  normalized: String,
+  hint: String,
+) -> Nil {
+  assert_handshake_header_rejected(
+    name,
+    normalized,
+    hint,
+    websocket.upgrade_options(),
+  )
+  assert_handshake_header_rejected(
+    name,
+    normalized,
+    hint,
+    websocket.upgrade_options()
+      |> websocket.with_subprotocols(["chat"])
+      |> websocket.with_compress(True),
+  )
+}
+
+fn assert_handshake_header_rejected(
+  name: String,
+  normalized: String,
+  hint: String,
+  options: websocket.UpgradeOptions,
+) -> Nil {
+  let actual =
+    websocket.upgrade(
+      current_connection(),
+      connection.Http1,
+      "/ws",
+      [#("X-Valid", "first"), #(name, "value")],
+      options,
+    )
+  let cast = has_outgoing_cast()
+  let assert Error(error.InvalidOptions(reason)) = actual
+  let assert True = string.contains(reason, normalized)
+  let assert True = string.contains(reason, hint)
+  let assert False = cast
+  Nil
+}
+
+pub fn regular_request_allows_websocket_handshake_header_names_test() -> Nil {
+  let headers = [#("Upgrade", "h2c"), #("Sec-WebSocket-Protocol", "chat")]
+  let assert Ok(stream) =
+    request.request(
+      current_connection(),
+      http.Get,
+      "/",
+      headers,
+      <<>>,
+      request.options(),
+    )
+  let assert Ok(#(
+    "GET",
+    "/",
+    [#("upgrade", "h2c"), #("sec-websocket-protocol", "chat")],
+    <<>>,
+  )) = capture_request(stream)
+  let assert False = has_outgoing_cast()
+  Nil
 }
 
 pub fn websocket_upgrade_rejects_padded_positive_content_length_test() -> Nil {

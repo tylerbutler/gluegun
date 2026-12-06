@@ -506,13 +506,13 @@ pub fn websocket_session_options_with_headers_updates_only_headers_test() -> Nil
   let original = websocket.options()
   let updated =
     original
-    |> websocket.with_headers([#("sec-websocket-protocol", "chat")])
+    |> websocket.with_headers([#("authorization", "example")])
 
   let actual_51 = {
     updated
     |> websocket.options_headers
   }
-  let expected_51 = [#("sec-websocket-protocol", "chat")]
+  let expected_51 = [#("authorization", "example")]
   let assert #(True, _, _) = #(actual_51 == expected_51, actual_51, expected_51)
 
   let actual_52 = {

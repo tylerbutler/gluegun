@@ -204,6 +204,10 @@ pub fn options() -> Options {
 ///
 /// Upgrades have no request body. A positive `Content-Length` returns
 /// `InvalidOptions` before calling Gun; omit it or use zero.
+/// Gun owns `connection`, `upgrade`, `sec-websocket-key`,
+/// `sec-websocket-version`, `sec-websocket-protocol`, and
+/// `sec-websocket-extensions`. Supplying these headers returns `InvalidOptions`
+/// during upgrade. Use `with_subprotocols` and `with_compress` instead.
 pub fn with_headers(
   options: Options,
   headers headers: List(Header),
@@ -563,6 +567,8 @@ pub fn upgrade_options_to_ffi(options: UpgradeOptions) -> List(UpgradeOption) {
 /// `InvalidOptions`. Subprotocol names are case-sensitive.
 /// Upgrades have no request body, so a positive `Content-Length` also returns
 /// `InvalidOptions`. An absent or zero `Content-Length` is accepted.
+/// Gun-owned handshake headers are rejected. Use `with_subprotocols` and
+/// `with_compress` instead of setting protocol or extension headers.
 /// `with_keepalive` also returns `InvalidOptions` before sending an upgrade:
 /// use `connection.with_websocket_keepalive` before `connection.open`.
 pub fn upgrade(
