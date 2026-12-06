@@ -288,7 +288,13 @@ fn assert_handshake_header_rejected(
   let cast = has_outgoing_cast()
   let assert Error(error.InvalidOptions(reason)) = actual
   let assert True = string.contains(reason, normalized)
-  let assert True = string.contains(reason, hint)
+  case hint {
+    "" -> Nil
+    _ -> {
+      let assert True = string.contains(reason, hint)
+      Nil
+    }
+  }
   let assert False = cast
   Nil
 }
