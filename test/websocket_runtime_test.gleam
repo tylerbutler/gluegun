@@ -398,13 +398,26 @@ pub fn informational_responses_do_not_reset_the_upgrade_deadline_test() -> Nil {
   Nil
 }
 
-pub fn zero_upgrade_budget_does_not_consume_a_queued_upgrade_test() -> Nil {
+pub fn zero_upgrade_budget_polls_a_queued_upgrade_test() -> Nil {
   let #(connection, stream, raw) = incoming_upgrade()
+  let assert Ok(_) = websocket.await_upgrade(connection, stream, timeout(0))
+  let assert Ok(_) = message.decode(raw)
   let assert Error(error.Timeout) =
     websocket.await_upgrade(connection, stream, timeout(0))
-  let assert Ok(_) = message.decode(raw)
-  let assert Ok(message.Upgrade(_, _)) =
-    message.await(connection, stream, timeout(500))
+  Nil
+}
+
+pub fn zero_upgrade_budget_skips_one_inform_and_preserves_the_upgrade_test() -> Nil {
+  let connection = current_connection()
+  let stream = stream_ref()
+  let unrelated = process.new_subject()
+  process.send(unrelated, 42)
+  send_message(mailbox_inform(connection, stream, 103, []))
+  send_message(mailbox_upgrade(connection, stream, ["websocket"], []))
+  let assert Error(error.Timeout) =
+    websocket.await_upgrade(connection, stream, timeout(0))
+  let assert Ok(42) = process.receive(unrelated, within: 0)
+  let assert Ok(_) = websocket.await_upgrade(connection, stream, timeout(0))
   Nil
 }
 
@@ -859,6 +872,25 @@ fn incoming_upgrade() -> #(
 
 @external(erlang, "gluegun_ffi_test", "current_connection")
 fn current_connection() -> connection.Connection
+
+@external(erlang, "gluegun_selector_test", "send_message")
+fn send_message(raw: message.GunMessage) -> Nil
+
+@external(erlang, "gluegun_ffi_test", "mailbox_inform_message")
+fn mailbox_inform(
+  connection: connection.Connection,
+  stream: request.Stream,
+  status: Int,
+  headers: List(request.Header),
+) -> message.GunMessage
+
+@external(erlang, "gluegun_ffi_test", "mailbox_upgrade_message")
+fn mailbox_upgrade(
+  connection: connection.Connection,
+  stream: request.Stream,
+  protocols: List(String),
+  headers: List(request.Header),
+) -> message.GunMessage
 
 @external(erlang, "gluegun_ffi_test", "invalid_connection")
 fn invalid_connection() -> connection.Connection

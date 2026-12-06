@@ -100,12 +100,13 @@ pub fn long_application_override_does_not_extend_stalled_close_test() -> Nil {
   Nil
 }
 
-pub fn zero_application_override_preserves_a_queued_control_for_raw_zero_test() -> Nil {
+pub fn zero_application_override_skips_one_control_and_preserves_next_frame_test() -> Nil {
   let #(owner, stream) = queue_control_frame()
   let socket = websocket.socket(owner, stream, timeout(100))
+  send_message(frame(owner, stream, message.Text("next")))
   let assert Error(error.Timeout) =
     websocket.receive_app_frame_within(socket, timeout(0))
-  let assert Ok(message.Ping(<<>>)) =
+  let assert Ok(message.Text("next")) =
     websocket.receive_frame_within(socket, timeout(0))
   let assert Error(error.Timeout) =
     websocket.receive_frame_within(socket, timeout(0))
@@ -293,6 +294,16 @@ fn with_control_frames(
 
 @external(erlang, "gluegun_ws_close_test", "queue_control_frame")
 fn queue_control_frame() -> #(connection.Connection, request.Stream)
+
+@external(erlang, "gluegun_selector_test", "send_message")
+fn send_message(raw: message.GunMessage) -> Nil
+
+@external(erlang, "gluegun_selector_test", "frame")
+fn frame(
+  connection: connection.Connection,
+  stream: request.Stream,
+  frame: message.Frame,
+) -> message.GunMessage
 
 @external(erlang, "gluegun_ws_close_test", "timed")
 fn timed(callback: fn() -> a) -> #(a, Int)

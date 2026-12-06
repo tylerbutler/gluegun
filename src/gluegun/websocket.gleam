@@ -319,6 +319,12 @@ pub fn connect(
       opened_connection,
       options.timeout,
     ))
+    use _ <- result.try(
+      case connection.expired(connection.deadline(options.timeout)) {
+        True -> Error(error.Timeout)
+        False -> Ok(Nil)
+      },
+    )
     use stream <- result.try(upgrade(
       opened_connection,
       protocol,
@@ -326,10 +332,10 @@ pub fn connect(
       options.headers,
       UpgradeOptions(..options.upgrade_options, keepalive: None),
     ))
-    use handshake <- result.try(await_upgrade(
+    use handshake <- result.try(await_upgrade_until(
       opened_connection,
       stream,
-      options.timeout,
+      connection.deadline(options.timeout),
     ))
     Ok(from_upgrade(opened_connection, stream, handshake, options.timeout))
   })
@@ -583,14 +589,15 @@ pub fn upgrade(
 /// Wait for the WebSocket upgrade confirmation (`101 Switching Protocols`).
 ///
 /// Call this after `upgrade`. Informational responses are skipped under one
-/// absolute deadline; a zero timeout returns `Timeout` without polling.
+/// absolute deadline. A zero timeout polls one queued message; if it is
+/// informational, this returns `Timeout` without receiving another message.
 /// Successful handshakes retain the response headers and selected subprotocol.
 pub fn await_upgrade(
   connection connection: Connection,
   stream stream: Stream,
   timeout timeout: Timeout,
 ) -> Result(Handshake, error.GluegunError) {
-  await_upgrade_until(connection, stream, connection.deadline(timeout))
+  await_upgrade_next(connection, stream, connection.deadline(timeout))
 }
 
 fn await_upgrade_until(
@@ -807,7 +814,8 @@ pub fn record_frame(
 ///
 /// Each call uses one total deadline from the socket's timeout. Skipped
 /// control frames do not restart it. `Infinity` permits an unlimited wait;
-/// a zero timeout returns `Timeout` without consuming queued frames.
+/// a zero timeout polls one queued frame. A skipped control frame ends the
+/// call with `Timeout` without receiving another frame.
 /// A receive `Timeout` does not close the socket.
 pub fn receive_app_frame(
   socket socket: Socket,
@@ -818,7 +826,8 @@ pub fn receive_app_frame(
 /// Receive the next application frame with a timeout for this call only.
 ///
 /// Uses one total deadline while skipping visible ping and pong frames.
-/// A zero timeout returns `Timeout` without consuming queued frames;
+/// A zero timeout polls one queued frame; a skipped control frame returns
+/// `Timeout` without receiving another frame.
 /// `Infinity` permits an unlimited wait. A receive `Timeout` does not close
 /// the socket. This call does not change the socket's default receive timeout
 /// or its setup and close limits.
@@ -826,7 +835,7 @@ pub fn receive_app_frame_within(
   socket socket: Socket,
   timeout timeout: Timeout,
 ) -> Result(Frame, error.GluegunError) {
-  receive_app_frame_until(socket, connection.deadline(timeout))
+  receive_app_frame_next(socket, connection.deadline(timeout))
 }
 
 fn receive_app_frame_until(
@@ -837,6 +846,13 @@ fn receive_app_frame_until(
     True -> Error(error.Timeout)
     False -> Ok(Nil)
   })
+  receive_app_frame_next(socket, deadline)
+}
+
+fn receive_app_frame_next(
+  socket: Socket,
+  deadline: Option(Int),
+) -> Result(Frame, error.GluegunError) {
   use frame <- result.try(receive_frame_within(
     socket,
     connection.remaining(deadline),

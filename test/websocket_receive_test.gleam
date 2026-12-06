@@ -1,3 +1,4 @@
+import gleam/erlang/process
 import gluegun/connection
 import gluegun/error
 import gluegun/message
@@ -39,14 +40,17 @@ pub fn skips_empty_controls_before_binary_frame_test() -> Nil {
   )
 }
 
-pub fn zero_application_budget_preserves_queued_frames_test() -> Nil {
-  let #(connection, stream) = queue_control_frame()
+pub fn zero_application_budget_polls_one_queued_text_test() -> Nil {
+  let connection = current_connection()
+  let stream = stream_ref()
   let assert Ok(zero) = connection.milliseconds(0)
   let socket = websocket.socket(connection, stream, zero)
+  let unrelated = process.new_subject()
+  process.send(unrelated, 42)
+  send_message(frame(connection, stream, message.Text("queued")))
+  let assert Ok(message.Text("queued")) = websocket.receive_app_frame(socket)
   let assert Error(error.Timeout) = websocket.receive_app_frame(socket)
-  let assert Ok(wait) = connection.milliseconds(500)
-  let assert Ok(message.WebSocket(message.Ping(<<>>))) =
-    message.await(connection, stream, wait)
+  let assert Ok(42) = process.receive(unrelated, within: 0)
   Nil
 }
 
@@ -203,8 +207,15 @@ type GunFrame
 @external(erlang, "gluegun_ws_receive_test", "empty_ping_frame")
 fn empty_ping_frame() -> GunFrame
 
-@external(erlang, "gluegun_ws_close_test", "queue_control_frame")
-fn queue_control_frame() -> #(connection.Connection, request.Stream)
+@external(erlang, "gluegun_selector_test", "send_message")
+fn send_message(raw: message.GunMessage) -> Nil
+
+@external(erlang, "gluegun_selector_test", "frame")
+fn frame(
+  connection: connection.Connection,
+  stream: request.Stream,
+  frame: message.Frame,
+) -> message.GunMessage
 
 @external(erlang, "gluegun_ws_close_test", "with_control_frames")
 fn with_control_frames(

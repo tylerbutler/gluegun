@@ -1,0 +1,10 @@
+package = "gluegun"
+kind = "Fixed"
+body = '''
+WebSocket receives and upgrade waits poll one queued message at zero timeout.
+
+Application-frame receives and upgrade waits can return a queued target instead
+of timing out without consuming it. If the first message is a ping, pong, or
+informational response that the helper skips, it returns `Timeout` and leaves
+the next message queued. This is a narrow exception to the 1.x stability policy.
+'''
