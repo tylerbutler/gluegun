@@ -1,7 +1,8 @@
 -module(gluegun_client_test).
 
 -export([failure_cleanup/3, no_cleanup/1, delayed_response/1, local_failure/1,
-    late_after_drain/0, push_cleanup/1, malformed_push_cleanup/0, zero_budget_post/0]).
+    late_after_drain/0, push_cleanup/1, promises_cleanup/1,
+    malformed_push_cleanup/0, zero_budget_post/0]).
 
 failure_cleanup(Messages, Expected, InvalidConnection) ->
     check(fun() ->
@@ -73,7 +74,9 @@ push_cleanup(BodyStarted) ->
         Promised = make_ref(),
         Nested = make_ref(),
         Other = make_ref(),
+        Application = make_ref(),
         Request = fun(_, _, _, _, _, _) ->
+            self() ! {gun_inform, self(), Stream, 103, [{<<"link">>, <<"/style">>}]},
             case BodyStarted of
                 true ->
                     self() ! {gun_response, self(), Stream, nofin, 200, []},
@@ -82,22 +85,102 @@ push_cleanup(BodyStarted) ->
             end,
             queue_push(Stream, Promised),
             queue_push(Promised, Nested),
-            lists:foreach(fun queue_body/1, [Stream, Promised, Nested, Other]),
+            lists:foreach(fun queue_body/1, [Promised, Nested, Other]),
+            case BodyStarted of
+                false -> self() ! {gun_response, self(), Stream, nofin, 200, []};
+                true -> ok
+            end,
+            self() ! {gun_data, self(), Stream, nofin, <<"done">>},
+            self() ! {gun_trailers, self(), Stream, [{<<"x-end">>, <<"yes">>}]},
             self() ! {gun_error, self(), <<"connection event">>},
+            self() ! {application_message, Application},
             {ok, Stream}
         end,
-        {error, {invalid_message, <<"HTTP helper received push message">>}} = gluegun@client:get_with(
+        {ok, Response} = gluegun@client:get_with(
             self(), <<"/">>, [], {milliseconds, 1000}, Request, fun gluegun_ffi:await/3
         ),
-        lists:foreach(fun assert_cancel/1, [Stream, Promised, Nested]),
+        200 = gluegun@response:status(Response),
+        [] = gluegun@response:headers(Response),
+        ExpectedBody = case BodyStarted of true -> <<"partdone">>; false -> <<"done">> end,
+        ExpectedBody = gluegun@response:body(Response),
+        [{<<"x-end">>, <<"yes">>}] = gluegun@response:trailers(Response),
+        [{response, 103, [{<<"link">>, <<"/style">>}], nil}] =
+            gluegun@response:informational(Response),
+        lists:foreach(fun assert_cancel/1, [Promised, Nested]),
+        assert_not_cancelled(Stream),
         lists:foreach(fun assert_empty_stream/1, [Stream, Promised, Nested]),
         {ok, {response, no_fin, 200, []}} =
             gluegun_ffi:await(self(), Other, {milliseconds, 0}),
         {ok, {data, no_fin, <<"unfinished">>}} =
             gluegun_ffi:await(self(), Other, {milliseconds, 0}),
         receive {gun_error, Pid, <<"connection event">>} when Pid =:= self() -> ok
-        after 0 -> error(lost_connection_event) end
+        after 0 -> error(lost_connection_event) end,
+        receive {application_message, Application} -> ok
+        after 0 -> error(lost_application_message) end
     end).
+
+%% Direct typed Gleam entrypoint covers queued completion cleanup, cycles,
+%% invalid child handles, failed cancellation and the immediate-drain limit.
+promises_cleanup(InvalidConnection) ->
+    check(fun() ->
+        Parent = make_ref(),
+        First = make_ref(),
+        Second = make_ref(),
+        Nested = make_ref(),
+        Other = make_ref(),
+        Conn = case InvalidConnection of true -> <<"not-a-pid">>; false -> self() end,
+        queue_push(Parent, First),
+        queue_push(Parent, First),
+        self() ! {gun_push, self(), Parent, Second, <<"GET">>, <<"/">>, <<"/push">>, []},
+        queue_push(Parent, <<"invalid-child">>),
+        queue_push(First, Nested),
+        queue_push(Nested, First),
+        queue_push(Nested, Parent),
+        lists:foreach(fun queue_body/1, [Parent, First, Second, Nested, Other]),
+        Application = make_ref(),
+        self() ! {application_message, Application},
+        Expected = case InvalidConnection of
+            true -> gluegun_ffi:cancel(Conn, First);
+            false -> {ok, nil}
+        end,
+        Expected = gluegun_ffi:cleanup_promises(Conn, Parent),
+        case InvalidConnection of
+            false -> lists:foreach(fun assert_cancel/1, [First, Second, Nested]);
+            true -> ok
+        end,
+        assert_not_cancelled(Parent),
+        lists:foreach(fun assert_empty_stream/1, [First, Second, Nested]),
+        lists:foreach(fun(Ref) ->
+            {ok, {response, no_fin, 200, []}} = gluegun_ffi:await(self(), Ref, {milliseconds, 0}),
+            {ok, {data, no_fin, <<"unfinished">>}} = gluegun_ffi:await(self(), Ref, {milliseconds, 0})
+        end, [Parent, Other]),
+        receive {application_message, Application} -> ok
+        after 0 -> error(lost_application_message) end,
+        receive {'$gen_cast', {cancel, _, _}} -> error(duplicate_or_invalid_cancel)
+        after 0 -> ok end,
+        case InvalidConnection of
+            true ->
+                Request = fun(_, _, _, _, _, _) ->
+                    queue_push(Parent, First),
+                    queue_body(First),
+                    {ok, Parent}
+                end,
+                Await = fun(_, _, _) -> {ok, {response, fin, 204, []}} end,
+                %% A promise cleanup failure must not replace parent success.
+                {ok, Response} = gluegun@client:get_with(Conn, <<"/">>, [],
+                    {milliseconds, 1000}, Request, Await),
+                204 = gluegun@response:status(Response),
+                assert_empty_stream(First);
+            false -> ok
+        end,
+        queue_push(Parent, First),
+        receive {gun_push, _, Parent, First, _, _, _} -> ok
+        after 0 -> error(late_push_lost) end
+    end).
+
+assert_not_cancelled(Stream) ->
+    receive {'$gen_cast', {cancel, _, Stream}} -> error(successful_parent_cancelled)
+    after 0 -> ok end.
 
 malformed_push_cleanup() ->
     check(fun() ->

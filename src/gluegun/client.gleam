@@ -7,13 +7,15 @@
 //// use the lower-level `gluegun/request` and `gluegun/message` APIs for
 //// streaming or very large responses.
 ////
-//// Protocol messages for server push, upgrades, and WebSockets are rejected
-//// with `InvalidMessage`. Use the lower-level `gluegun/message` API for
-//// those flows.
+//// Valid HTTP/2 pushes are cancelled and drained while collection continues
+//// under the original deadline. Upgrades and WebSockets are rejected with
+//// `InvalidMessage`; malformed pushes return `DecodeError`. Use the lower-level
+//// `gluegun/message` API to accept pushes or handle other protocol flows.
 ////
 //// If collection fails, these helpers attempt to cancel the failed stream
 //// and drain its queued messages, then return the original error. They also
-//// cancel and drain each promised stream found in a rejected or queued push.
+//// cancel and drain each promised stream found during collection or queued
+//// at completion, without cancelling a successful parent response.
 //// They keep other streams and the connection open. Cancellation is asynchronous:
 //// messages in transit can arrive after the drain. For strict mailbox
 //// isolation, use the low-level API in a separate receiving process.
@@ -367,7 +369,10 @@ pub fn request_with(
         await_fn,
       )
     {
-      Ok(response) -> Ok(response)
+      Ok(response) -> {
+        let _ = cleanup_promises(connection, stream)
+        Ok(response)
+      }
       Error(reason) -> {
         let _ = cleanup_stream(connection, stream)
         Error(reason)
@@ -383,6 +388,12 @@ fn drain_lifecycle(connection: Connection) -> Nil
 
 @external(erlang, "gluegun_ffi", "cleanup_stream")
 fn cleanup_stream(
+  connection: Connection,
+  stream: low_request.Stream,
+) -> Result(Nil, error.GluegunError)
+
+@external(erlang, "gluegun_ffi", "cleanup_promises")
+fn cleanup_promises(
   connection: Connection,
   stream: low_request.Stream,
 ) -> Result(Nil, error.GluegunError)
@@ -492,7 +503,7 @@ fn handle_awaiting(
     message.Data(_, _) -> invalid("HTTP helper received body before response")
     message.Trailers(_) ->
       invalid("HTTP helper received trailers before response")
-    message.Push(_, _, _, _) -> invalid("HTTP helper received push message")
+    message.Push(_, _, _, _) -> Ok(Continue(AwaitingResponse(informational)))
     message.Upgrade(_, _) -> invalid("HTTP helper received upgrade message")
     message.WebSocket(_) -> invalid("HTTP helper received websocket message")
   }
@@ -548,7 +559,8 @@ fn handle_collecting(
           informational,
         )),
       )
-    message.Push(_, _, _, _) -> invalid("HTTP helper received push message")
+    message.Push(_, _, _, _) ->
+      Ok(Continue(Collecting(status, headers, chunks, trailers, informational)))
     message.Upgrade(_, _) -> invalid("HTTP helper received upgrade message")
     message.WebSocket(_) -> invalid("HTTP helper received websocket message")
   }
