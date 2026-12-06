@@ -226,7 +226,8 @@ Open a Gun connection to `host:port`.
  or a configured reply receiver; this does not change the owner.
 
  Errors:
- - `InvalidOptions` — the protocol list is empty or Gun rejected the options.
+ - `InvalidOptions` — the port is outside 1 through 65535, the protocol or
+   TLS version list is empty, or Gun rejected the options.
  - `ErlangError` — Gun could not spawn the connection process.
 
 ```gleam

@@ -52,14 +52,31 @@ pub fn connection_options_preserves_protocol_ordering_test() -> Nil {
 pub fn connection_rejects_negative_ports_before_open_test() -> Nil {
   let assert True =
     connection.open(connection.options(), host: "localhost", port: -1)
-    == Error(error.InvalidOptions("port must be between 0 and 65535"))
+    == Error(error.InvalidOptions("port must be between 1 and 65535"))
+  Nil
+}
+
+pub fn connection_rejects_zero_port_before_open_test() -> Nil {
+  let assert True =
+    connection.open(connection.options(), host: "localhost", port: 0)
+    == Error(error.InvalidOptions("port must be between 1 and 65535"))
   Nil
 }
 
 pub fn connection_rejects_oversized_ports_before_open_test() -> Nil {
   let assert True =
     connection.open(connection.options(), host: "localhost", port: 65_536)
-    == Error(error.InvalidOptions("port must be between 0 and 65535"))
+    == Error(error.InvalidOptions("port must be between 1 and 65535"))
+  Nil
+}
+
+pub fn connection_accepts_lowest_destination_port_test() -> Nil {
+  let assert True = connection.valid_destination_port(1)
+  Nil
+}
+
+pub fn connection_accepts_highest_destination_port_test() -> Nil {
+  let assert True = connection.valid_destination_port(65_535)
   Nil
 }
 

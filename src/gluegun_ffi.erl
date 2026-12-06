@@ -909,9 +909,16 @@ apply_secure_tls_defaults(Host, GunOptions, Deps) ->
         false -> GunOptions;
         true ->
             TlsOpts0 = maps:get(tls_opts, GunOptions, []),
+            validate_tls_versions(TlsOpts0),
             TlsOpts = merge_secure_tls_defaults(Host, TlsOpts0, Deps),
             validate_tls_ciphers(TlsOpts),
             GunOptions#{tls_opts => TlsOpts}
+    end.
+
+validate_tls_versions(TlsOpts) ->
+    case proplists:lookup(versions, TlsOpts) of
+        {versions, []} -> error({invalid_options, {tls, empty_versions}});
+        _ -> ok
     end.
 
 %% OTP can silently replace an empty compatible cipher set with its defaults.

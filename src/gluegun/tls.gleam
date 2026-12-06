@@ -162,6 +162,10 @@ pub fn with_verify(
 }
 
 /// Set TLS protocol versions in preference order.
+///
+/// An explicitly empty list makes `connection.open` return `InvalidOptions`
+/// before Gun starts. Leave versions unset to use the secure baseline or
+/// Erlang SSL defaults.
 pub fn with_versions(
   options: TlsOptions,
   versions versions: List(TlsVersion),
