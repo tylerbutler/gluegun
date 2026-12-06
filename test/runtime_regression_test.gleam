@@ -30,14 +30,22 @@ fn paced_body(trailers: Bool, expires: Bool) -> Nil {
         let assert Ok(connection.Http1) =
           connection.await_up(connection, timeout())
         let assert Ok(stream) =
-          request.request(connection, http.Get, "/", [], <<>>, request.options())
+          request.request(
+            connection,
+            http.Get,
+            "/",
+            [],
+            <<>>,
+            request.options(),
+          )
         let assert Ok(message.Response(fin.NoFin, 200, _)) =
           message.await(connection, stream, timeout())
         start_paced_body(peer)
-        let assert Ok(budget) = connection.milliseconds(case expires {
-          True -> 350
-          False -> 2000
-        })
+        let assert Ok(budget) =
+          connection.milliseconds(case expires {
+            True -> 350
+            False -> 2000
+          })
         let result = message.await_body(connection, stream, budget)
         case expires {
           True -> {
