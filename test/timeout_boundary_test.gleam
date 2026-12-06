@@ -64,6 +64,20 @@ pub fn await_body_above_max_test() -> Nil {
   rejected(Body, 4_294_967_296)
 }
 
+pub fn await_body_zero_stops_after_a_non_final_chunk_test() -> Nil {
+  use connection, stream <- with_body_sequence(False)
+  let assert Error(error.Timeout) =
+    message.await_body(connection, stream, finite(0))
+  Nil
+}
+
+pub fn await_body_infinity_collects_queued_chunks_test() -> Nil {
+  use connection, stream <- with_body_sequence(True)
+  let assert Ok(<<0, 255, 1, 128>>) =
+    message.await_body(connection, stream, connection.infinity())
+  Nil
+}
+
 pub fn ws_await_zero_test() -> Nil {
   accepted(Websocket, finite(0))
 }
@@ -173,6 +187,12 @@ fn unchecked_milliseconds(value: Int) -> connection.Timeout
 fn with_fixture(
   kind: Fixture,
   consumed: Bool,
+  callback: fn(connection.Connection, request.Stream) -> Nil,
+) -> Nil
+
+@external(erlang, "gluegun_timeout_test", "with_body_sequence")
+fn with_body_sequence(
+  final_consumed: Bool,
   callback: fn(connection.Connection, request.Stream) -> Nil,
 ) -> Nil
 

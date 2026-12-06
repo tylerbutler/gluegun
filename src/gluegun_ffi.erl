@@ -353,15 +353,37 @@ await_raw(ConnPid, StreamRef, Timeout) ->
 
 await_body(ConnPid, StreamRef, Timeout) ->
     with_normalize(stream_erlang, fun() ->
-        case gun:await_body(ConnPid, StreamRef, timeout_to_gun(Timeout)) of
-            {ok, Body} -> {ok, iolist_to_binary(Body)};
-            %% Gun returns the collected body plus trailers when the response
-            %% ends with a trailer frame. Only the body crosses the boundary
-            %% here; use `message.await` to read trailers.
-            {ok, Body, _Trailers} -> {ok, iolist_to_binary(Body)};
-            Other -> Other
+        Deadline = case timeout_to_gun(Timeout) of
+            infinity -> infinity;
+            Milliseconds -> monotonic_milliseconds() + Milliseconds
+        end,
+        Monitor = erlang:monitor(process, ConnPid),
+        try await_body_receive(ConnPid, StreamRef, Monitor, Deadline, [])
+        after erlang:demonitor(Monitor, [flush])
         end
     end).
+
+await_body_receive(ConnPid, StreamRef, Monitor, Deadline, Chunks) ->
+    receive
+        {gun_data, ConnPid, StreamRef, nofin, Data} ->
+            Chunk = <<Data/binary>>,
+            case lifecycle_remaining(Deadline) of
+                0 -> {error, timeout};
+                _ -> await_body_receive(ConnPid, StreamRef, Monitor, Deadline, [Chunk | Chunks])
+            end;
+        {gun_data, ConnPid, StreamRef, fin, Data} ->
+            {ok, iolist_to_binary(lists:reverse([<<Data/binary>> | Chunks]))};
+        {gun_trailers, ConnPid, StreamRef, _Trailers} ->
+            {ok, iolist_to_binary(lists:reverse(Chunks))};
+        {gun_error, ConnPid, StreamRef, Reason} ->
+            {error, {stream_error, Reason}};
+        {gun_error, ConnPid, Reason} ->
+            {error, {connection_error, Reason}};
+        {'DOWN', Monitor, process, ConnPid, Reason} ->
+            {error, {down, Reason}}
+    after lifecycle_remaining(Deadline) ->
+        {error, timeout}
+    end.
 
 cancel(ConnPid, StreamRef) ->
     with_normalize(stream, fun() ->

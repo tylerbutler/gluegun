@@ -1,6 +1,6 @@
 -module(gluegun_timeout_test).
 -export([unchecked_milliseconds/1, with_fixture/3, rejected_close/1,
-    assert_rejected_options/1]).
+    assert_rejected_options/1, with_body_sequence/2]).
 
 %% Test-only constructor for the actual opaque Timeout representation.
 %% Deliberately bypasses the public constructor to exercise FFI defenses.
@@ -34,6 +34,36 @@ with_fixture(Kind, Consumed, Callback) ->
     after
         receive Sentinel -> ok after 0 -> ok end,
         receive Message -> ok after 0 -> ok end
+    end.
+
+%% The zero-budget case leaves the final chunk and unrelated messages queued.
+with_body_sequence(FinalConsumed, Callback) ->
+    Conn = self(),
+    Stream = make_ref(),
+    OtherStream = make_ref(),
+    First = {gun_data, Conn, Stream, nofin, <<0, 255>>},
+    Final = {gun_data, Conn, Stream, fin, <<1, 128>>},
+    Other = {gun_data, Conn, OtherStream, fin, <<"other">>},
+    Response = {gun_response, Conn, Stream, nofin, 200, []},
+    Sentinel = {make_ref(), sentinel},
+    lists:foreach(fun(Message) -> self() ! Message end,
+        [Sentinel, Other, Response, First, Final]),
+    {messages, Before} = process_info(self(), messages),
+    Monitors = monitors(),
+    try
+        nil = Callback(Conn, Stream),
+        Monitors = monitors(),
+        Expected = lists:delete(First, Before),
+        Remaining = case FinalConsumed of
+            true -> lists:delete(Final, Expected);
+            false -> Expected
+        end,
+        {messages, Remaining} = process_info(self(), messages),
+        nil
+    after
+        lists:foreach(fun(Message) ->
+            receive Message -> ok after 0 -> ok end
+        end, [Sentinel, Other, Response, First, Final])
     end.
 
 %% Gleam: (Int) -> Result(Nil, GluegunError).
