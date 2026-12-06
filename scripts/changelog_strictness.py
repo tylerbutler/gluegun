@@ -1,8 +1,8 @@
-"""Use warning mode only when the release bot's tree matches release generation.
+"""Choose Trellis strictness for documentation changes and verified releases.
 
 Rebuild from the merge base with pinned Trellis, then refresh version-only
 reference metadata. Compare the full Git tree, including file modes and archives.
-Generation failures fail the job; other PRs keep Trellis error mode.
+Generation failures fail the job; other code changes keep Trellis error mode.
 """
 
 from contextlib import contextmanager
@@ -24,6 +24,98 @@ def git(*args, cwd=None):
     return subprocess.run(
         ["git", *args], cwd=cwd or ROOT, check=True, capture_output=True, text=True,
     ).stdout.strip()
+
+
+def without_documentation(source):
+    source = source.decode("utf-8")
+    if "\x00" in source or "\r" in source.replace("\r\n", ""):
+        raise ValueError("Unsupported source characters")
+    in_string = False
+    kept = []
+    lines = source.split("\n")
+    for number, line in enumerate(lines):
+        complete = line + ("\n" if number < len(lines) - 1 else "")
+        if not in_string and line.lstrip(" \t").startswith("///"):
+            continue
+        kept.append(complete)
+        i = 0
+        while i < len(line):
+            char = line[i]
+            if in_string:
+                if char == '"':
+                    in_string = False
+                elif char == "\\":
+                    i += 1
+                    if i >= len(line):
+                        raise ValueError("Unterminated escape")
+                    if line[i] == "u":
+                        match = re.match(r"u\{([0-9a-fA-F]{1,6})\}", line[i:])
+                        if not match:
+                            raise ValueError("Invalid Unicode escape")
+                        codepoint = int(match.group(1), 16)
+                        if codepoint > 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF:
+                            raise ValueError("Invalid Unicode codepoint")
+                        i += len(match.group(0)) - 1
+                    elif line[i] not in 'fnrt"\\':
+                        raise ValueError("Invalid string escape")
+            elif line.startswith("//", i):
+                break
+            elif char == '"':
+                in_string = True
+            elif (
+                not char.isascii()
+                or not (char.isalnum() or char in "_ @=+*/%|-!()[]{}:<>,.#&\t\r\f")
+                or line[i:i + 2] in ("/*", "*/")
+            ):
+                raise ValueError("Unsupported source syntax")
+            i += 1
+    if in_string:
+        raise ValueError("Unterminated string")
+    return "".join(kept)
+
+
+def documentation_only(base, head):
+    diff = subprocess.run(
+        ["git", "diff", "--no-ext-diff", "--no-renames", "--raw", "-z",
+         base, head, "--", "src", "gleam.toml", "manifest.toml", ".changes"],
+        cwd=ROOT, check=True, capture_output=True,
+    ).stdout.split(b"\0")
+    if diff == [b""]:
+        return False
+    if diff[-1] != b"" or len(diff) % 2 != 1:
+        return False
+    for header, path in zip(diff[0:-1:2], diff[1:-1:2]):
+        fields = header.split()
+        if (
+            len(fields) != 5
+            or fields[0] not in (b":100644", b":100755")
+            or fields[1] != fields[0][1:]
+            or fields[4] != b"M"
+            or not path.startswith(b"src/")
+            or not path.endswith(b".gleam")
+        ):
+            return False
+        try:
+            path = path.decode("utf-8")
+            contents = [
+                subprocess.run(
+                    ["git", "show", f"{revision}:{path}"],
+                    cwd=ROOT, check=True, capture_output=True,
+                ).stdout
+                for revision in (base, head)
+            ]
+            if without_documentation(contents[0]) != without_documentation(contents[1]):
+                return False
+            for content in contents:
+                parsed = subprocess.run(
+                    ["gleam", "format", "--stdin"], input=content, cwd=ROOT,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                if parsed.returncode != 0:
+                    return False
+        except (UnicodeError, ValueError, OSError):
+            return False
+    return True
 
 
 @contextmanager
@@ -85,6 +177,7 @@ def generated_tree(base, head):
 
 def strictness(event, repository):
     pr = event["pull_request"]
+    base = git("merge-base", pr["base"]["sha"], pr["head"]["sha"])
     if not (
         repository == "tylerbutler/gluegun"
         and pr["user"]["login"] == "tylerbutler-release-bot[bot]"
@@ -94,8 +187,7 @@ def strictness(event, repository):
         and pr["head"]["ref"] == "release/pending"
         and pr["base"]["ref"] == "main"
     ):
-        return "error"
-    base = git("merge-base", pr["base"]["sha"], pr["head"]["sha"])
+        return "warn" if documentation_only(base, pr["head"]["sha"]) else "error"
     try:
         expected = generated_tree(base, pr["head"]["sha"])
     except ValueError as error:

@@ -104,7 +104,9 @@ pub fn normalize_headers(headers: List(Header)) -> List(Header) {
 /// The body must contain whole bytes. A non-byte-aligned `BitArray` returns
 /// `InvalidOptions` before Gun receives the request. Empty bodies are valid.
 ///
-/// Errors: `ConnectionDown`, `StreamError`, `InvalidOptions`.
+/// Dispatch errors: `InvalidOptions`, `ErlangError`. Connection and stream
+/// failures arrive asynchronously during reception with `message.await` or
+/// response collection with `client`.
 pub fn request(
   connection: Connection,
   method: http.Method,
@@ -140,7 +142,9 @@ pub fn request(
 /// The method, path, and headers are validated the same way as `request`;
 /// see its documentation for the rejected shapes.
 ///
-/// Errors: `ConnectionDown`, `StreamError`, `InvalidOptions`.
+/// Dispatch errors: `InvalidOptions`, `ErlangError`. Connection and stream
+/// failures arrive asynchronously during reception with `message.await` or
+/// response collection with `client`.
 pub fn start_stream(
   connection: Connection,
   method: http.Method,

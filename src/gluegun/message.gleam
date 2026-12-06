@@ -189,7 +189,7 @@ pub fn decode(message: GunMessage) -> Result(Envelope, error.GluegunError)
 /// where you need messages as they arrive.
 ///
 /// Errors: `Timeout`, `ConnectionDown`, `ConnectionError`, `StreamError`,
-/// `InvalidMessage`, `ErlangError`.
+/// `DecodeError`, `ErlangError`.
 @external(erlang, "gluegun_ffi", "await")
 pub fn await(
   connection: Connection,
