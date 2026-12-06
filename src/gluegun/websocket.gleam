@@ -314,11 +314,21 @@ pub fn connect(
     port: port,
   ))
 
+  case connection.await_up(opened_connection, options.timeout) {
+    Ok(protocol) -> connect_after_up(opened_connection, protocol, path, options)
+    Error(error) -> close_on_error(opened_connection, Error(error))
+  }
+}
+
+/// Complete setup after connection readiness. Intended for deterministic tests.
+@internal
+pub fn connect_after_up(
+  opened_connection: Connection,
+  protocol: Protocol,
+  path: String,
+  options: Options,
+) -> Result(Socket, error.GluegunError) {
   close_on_error(opened_connection, {
-    use protocol <- result.try(connection.await_up(
-      opened_connection,
-      options.timeout,
-    ))
     use _ <- result.try(case connection.milliseconds(0) == Ok(options.timeout) {
       True -> Error(error.Timeout)
       False -> Ok(Nil)
@@ -385,13 +395,19 @@ pub fn with_socket(
   options options: Options,
   callback callback: fn(Socket) -> Result(a, error.GluegunError),
 ) -> Result(a, error.GluegunError) {
-  use socket <- result.try(connect(
-    host: host,
-    port: port,
-    path: path,
-    options: options,
-  ))
+  with_socket_from(
+    connect(host: host, port: port, path: path, options: options),
+    callback,
+  )
+}
 
+/// Run a scoped callback after setup. Intended for deterministic tests.
+@internal
+pub fn with_socket_from(
+  setup: Result(Socket, error.GluegunError),
+  callback: fn(Socket) -> Result(a, error.GluegunError),
+) -> Result(a, error.GluegunError) {
+  use socket <- result.try(setup)
   let #(callback_result, cleanup_result) =
     ffi_ws_with_cleanup(fn() { callback(socket) }, fn() { close(socket) })
   with_socket_result(callback_result, cleanup_result)
