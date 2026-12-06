@@ -82,6 +82,11 @@ pub fn await_body_infinity_collects_queued_chunks_test() -> Nil {
   Nil
 }
 
+pub fn await_body_rejects_a_final_chunk_queued_after_expiry_test() -> Nil {
+  let assert Error(error.Timeout) = suspended_body_result()
+  Nil
+}
+
 pub fn ws_await_zero_test() -> Nil {
   accepted(Websocket, finite(0))
 }
@@ -209,6 +214,9 @@ fn with_body_sequence(
   final_consumed: Bool,
   callback: fn(connection.Connection, request.Stream) -> Nil,
 ) -> Nil
+
+@external(erlang, "gluegun_timeout_test", "suspended_body_result")
+fn suspended_body_result() -> Result(BitArray, error.GluegunError)
 
 @external(erlang, "gluegun_ffi", "ws_await")
 fn ws_await(
