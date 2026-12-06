@@ -20,6 +20,11 @@ record fields, or documented behavior as major-release changes. New functions
 and compatible options require a minor release. Bug fixes and documentation
 corrections require a patch release.
 
+One approved 1.x exception corrects `message.await_body`: its finite timeout
+now limits the full body collection instead of restarting for each chunk.
+Callers that relied on the previous per-chunk idle timeout may now receive
+`Timeout` and should choose a suitable total budget or use `message.await`.
+
 The root `gluegun` facade supports a complete basic HTTP lifecycle. Use the
 named modules for request customization, streaming, and WebSockets.
 
