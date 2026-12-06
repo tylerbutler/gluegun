@@ -367,10 +367,10 @@ await_body_receive(ConnPid, StreamRef, Monitor, Deadline, Chunks, PollAtZero) ->
     Remaining = lifecycle_remaining(Deadline),
     case {PollAtZero, Remaining} of
         {false, 0} -> {error, timeout};
-        _ -> await_body_message(ConnPid, StreamRef, Monitor, Deadline, Chunks, PollAtZero, Remaining)
+        _ -> await_body_message(ConnPid, StreamRef, Monitor, Deadline, Chunks, PollAtZero)
     end.
 
-await_body_message(ConnPid, StreamRef, Monitor, Deadline, Chunks, PollAtZero, Remaining) ->
+await_body_message(ConnPid, StreamRef, Monitor, Deadline, Chunks, PollAtZero) ->
     receive
         {gun_data, ConnPid, StreamRef, nofin, Data} ->
             Chunk = <<Data/binary>>,
@@ -387,7 +387,7 @@ await_body_message(ConnPid, StreamRef, Monitor, Deadline, Chunks, PollAtZero, Re
             body_result(Deadline, PollAtZero, fun() -> {error, {connection_error, Reason}} end);
         {'DOWN', Monitor, process, ConnPid, Reason} ->
             body_result(Deadline, PollAtZero, fun() -> {error, {down, Reason}} end)
-    after Remaining ->
+    after lifecycle_remaining(Deadline) ->
         {error, timeout}
     end.
 
