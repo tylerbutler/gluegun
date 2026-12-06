@@ -1,0 +1,15 @@
+package = "gluegun"
+kind = "Fixed"
+body = '''
+HTTP/2 pushes no longer fail valid parent responses.
+
+HTTP client helpers cancel promised streams and continue collecting the parent
+response under the original deadline, preserving its status, headers, body,
+trailers, and informational responses. They also cancel promises queued at
+successful completion without cancelling the parent or consuming other streams
+and application mail.
+
+Malformed pushes and unsupported upgrade or WebSocket messages remain errors.
+Cleanup failures do not replace the parent outcome. Cancellation and immediate
+draining cannot remove messages or promises that arrive after the drain.
+'''
