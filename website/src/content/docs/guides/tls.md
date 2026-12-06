@@ -116,10 +116,12 @@ pub fn secure_options() {
 }
 ```
 
-`with_versions` replaces the default `tlsv1.3 + tlsv1.2`. `with_cacertfile`
-(or `with_cacerts`) replaces the system trust store. `with_depth` replaces
-`10`. The other fields keep the secure defaults (peer verification, SNI from
-the host, hostname match function).
+`with_versions` replaces the default `tlsv1.3 + tlsv1.2`. An explicitly empty
+version list returns `InvalidOptions` before Gun starts; leave the setting
+unset to keep the default. `with_cacertfile` (or `with_cacerts`) replaces the
+system trust store. `with_depth` replaces `10`. The other fields keep the
+secure defaults (peer verification, SNI from the host, hostname match
+function).
 
 Of these builders, only `with_depth` can fail. It returns `Result` and accepts 0 through 255. Numeric builders
 reject out-of-range values; they do not clamp them. Handle the error when the

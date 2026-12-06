@@ -322,17 +322,24 @@ pub fn tls_options(options: ConnectOptions) -> Option(tls.TlsOptions) {
 /// or a configured reply receiver; this does not change the owner.
 ///
 /// Errors:
-/// - `InvalidOptions` — the protocol list is empty or Gun rejected the options.
+/// - `InvalidOptions` — the port is outside 1 through 65535, the protocol or
+///   TLS version list is empty, or Gun rejected the options.
 /// - `ErlangError` — Gun could not spawn the connection process.
 pub fn open(
   options: ConnectOptions,
   host host: String,
   port port: Int,
 ) -> Result(Connection, error.GluegunError) {
-  case port >= 0 && port <= 65_535 {
+  case valid_destination_port(port) {
     True -> ffi_open(host, port, options_to_ffi(options))
-    False -> Error(error.InvalidOptions("port must be between 0 and 65535"))
+    False -> Error(error.InvalidOptions("port must be between 1 and 65535"))
   }
+}
+
+/// Check whether a destination port is in the valid TCP/UDP port range.
+@internal
+pub fn valid_destination_port(port: Int) -> Bool {
+  port >= 1 && port <= 65_535
 }
 
 /// Start one monotonic timeout budget. `None` represents an unlimited wait.
