@@ -79,6 +79,39 @@ A reusable WebSocket handle.
 pub type Socket
 ```
 
+### `UpgradeError`
+
+An error from a detailed WebSocket connection or upgrade operation.
+
+```gleam
+pub type UpgradeError {
+  Rejected(
+    status: Int,
+    headers: List(#(String, String))
+  )
+  RejectionCleanupFailed(
+    status: Int,
+    headers: List(#(String, String)),
+    reason: error.GluegunError
+  )
+  UpgradeFailure(error.GluegunError)
+}
+```
+
+#### Constructors
+
+##### `Rejected(status: Int, headers: List(#(String, String)))`
+
+Gun rejected the upgrade with this HTTP status and normalized headers.
+
+##### `RejectionCleanupFailed(status: Int, headers: List(#(String, String)), reason: error.GluegunError)`
+
+Gun rejected the upgrade, but the response could not be cleaned.
+
+##### `UpgradeFailure(error.GluegunError)`
+
+A failure other than an HTTP rejection.
+
 ### `UpgradeOptions`
 
 Typed options for Gun WebSocket upgrades.
@@ -102,6 +135,9 @@ Wait for the WebSocket upgrade confirmation (`101 Switching Protocols`).
  Call this after `upgrade`. Informational responses are skipped under one
  absolute deadline; a zero timeout returns `Timeout` without polling.
  Successful handshakes retain the response headers and selected subprotocol.
+ A rejected HTTP response returns the existing `InvalidMessage`, even when
+ cleanup fails. Cleanup can add one second and may leave later messages;
+ use `await_upgrade_detailed` to distinguish that failure.
 
 ```gleam
 pub fn await_upgrade(
@@ -109,6 +145,32 @@ pub fn await_upgrade(
   stream: request.Stream,
   timeout: connection.Timeout
 ) -> Result(Handshake, error.GluegunError)
+```
+
+### `await_upgrade_detailed`
+
+Wait for an upgrade, preserving the status and headers of HTTP rejections.
+
+ After rejection, cleanup has a separate one-second allowance, even when
+ the upgrade timeout is infinite. It consumes only this stream through its
+ terminal response, then synchronizes with Gun and drains the stream.
+ Call from the stream's `reply_to` receiver. A successful cleanup leaves
+ connection lifecycle messages and other streams in the mailbox.
+ Do not issue other commands for the upgrade stream after starting it.
+ `RejectionCleanupFailed` retains the response but may leave queued or
+ later messages in the receiver's mailbox. The caller owns the connection
+ and must decide how to handle it; this function never closes a shared connection. A
+ connection-level event remains in the mailbox and may result in a cleanup
+ timeout if the connection stays alive for retries.
+ Finite upgrade flow can stall a rejection body in Gun 2.8, and adding flow
+ does not reliably resume it. See issue #78 for HTTP/1 cancellation limits.
+
+```gleam
+pub fn await_upgrade_detailed(
+  connection: connection.Connection,
+  stream: request.Stream,
+  timeout: connection.Timeout
+) -> Result(Handshake, UpgradeError)
 ```
 
 ### `close`
@@ -172,6 +234,22 @@ pub fn connect(
   path: String,
   options: Options
 ) -> Result(Socket, error.GluegunError)
+```
+
+### `connect_detailed`
+
+Open a WebSocket and retain the HTTP status and headers if it is rejected.
+
+ The connection is terminated on every failure, as with `connect`.
+ Rejection cleanup uses the separate finite allowance of `await_upgrade_detailed`.
+
+```gleam
+pub fn connect_detailed(
+  host: String,
+  port: Int,
+  path: String,
+  options: Options
+) -> Result(Socket, UpgradeError)
 ```
 
 ### `from_upgrade`
@@ -601,6 +679,23 @@ pub fn with_socket(
   options: Options,
   callback: fn(Socket) -> Result(a, error.GluegunError)
 ) -> Result(a, error.GluegunError)
+```
+
+### `with_socket_detailed`
+
+Like `with_socket`, but retain rejected HTTP status and headers.
+
+ Callback errors take precedence over close errors. Both are returned as
+ `UpgradeFailure`; rejection cleanup failures retain the response details.
+
+```gleam
+pub fn with_socket_detailed(
+  host: String,
+  port: Int,
+  path: String,
+  options: Options,
+  callback: fn(Socket) -> Result(a, error.GluegunError)
+) -> Result(a, UpgradeError)
 ```
 
 ### `with_subprotocols`

@@ -1,0 +1,9 @@
+package = "gluegun"
+kind = "Added"
+body = '''
+WebSocket upgrade errors retain HTTP rejection details.
+
+The detailed upgrade, connect, and scoped socket helpers return the rejected
+status and headers. They distinguish verified stream cleanup from cleanup
+failure, which can leave later messages for the caller to handle.
+'''

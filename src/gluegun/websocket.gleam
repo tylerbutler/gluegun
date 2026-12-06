@@ -47,6 +47,7 @@ import gleam/result
 import gleam/string
 import gluegun/connection.{type Connection, type Protocol, type Timeout}
 import gluegun/error
+import gluegun/fin
 import gluegun/message.{type Frame}
 import gluegun/request.{type Header, type Stream}
 
@@ -68,6 +69,20 @@ pub opaque type Socket {
 /// the server's selected subprotocol (if any).
 pub opaque type Handshake {
   Handshake(headers: List(Header), selected_subprotocol: Option(String))
+}
+
+/// An error from a detailed WebSocket connection or upgrade operation.
+pub type UpgradeError {
+  /// Gun rejected the upgrade with this HTTP status and normalized headers.
+  Rejected(status: Int, headers: List(Header))
+  /// Gun rejected the upgrade, but the response could not be cleaned.
+  RejectionCleanupFailed(
+    status: Int,
+    headers: List(Header),
+    reason: error.GluegunError,
+  )
+  /// A failure other than an HTTP rejection.
+  UpgradeFailure(error.GluegunError)
 }
 
 /// Inspect the completed handshake retained by a socket.
@@ -300,33 +315,52 @@ pub fn connect(
   path path: String,
   options options: Options,
 ) -> Result(Socket, error.GluegunError) {
+  connect_detailed(host, port, path, options)
+  |> result.map_error(legacy_upgrade_error)
+}
+
+/// Open a WebSocket and retain the HTTP status and headers if it is rejected.
+///
+/// The connection is terminated on every failure, as with `connect`.
+/// Rejection cleanup uses the separate finite allowance of `await_upgrade_detailed`.
+pub fn connect_detailed(
+  host host: String,
+  port port: Int,
+  path path: String,
+  options options: Options,
+) -> Result(Socket, UpgradeError) {
   let caller = process.self()
-  use _ <- result.try(case options.upgrade_options.reply_to {
-    Some(receiver) if receiver != caller ->
-      Error(error.InvalidOptions(
-        "WebSocket connect requires reply_to to be the calling process; use upgrade and await_upgrade for another receiver",
-      ))
-    Some(_) | None -> Ok(Nil)
-  })
-  use opened_connection <- result.try(connection.open(
-    connect_options(options),
-    host: host,
-    port: port,
-  ))
+  use _ <- result.try(
+    case options.upgrade_options.reply_to {
+      Some(receiver) if receiver != caller ->
+        Error(error.InvalidOptions(
+          "WebSocket connect requires reply_to to be the calling process; use upgrade and await_upgrade for another receiver",
+        ))
+      Some(_) | None -> Ok(Nil)
+    }
+    |> result.map_error(UpgradeFailure),
+  )
+  use opened_connection <- result.try(
+    connection.open(connect_options(options), host: host, port: port)
+    |> result.map_error(UpgradeFailure),
+  )
 
   close_on_error(opened_connection, {
-    use protocol <- result.try(connection.await_up(
-      opened_connection,
-      options.timeout,
-    ))
-    use stream <- result.try(upgrade(
-      opened_connection,
-      protocol,
-      path,
-      options.headers,
-      UpgradeOptions(..options.upgrade_options, keepalive: None),
-    ))
-    use handshake <- result.try(await_upgrade(
+    use protocol <- result.try(
+      connection.await_up(opened_connection, options.timeout)
+      |> result.map_error(UpgradeFailure),
+    )
+    use stream <- result.try(
+      upgrade(
+        opened_connection,
+        protocol,
+        path,
+        options.headers,
+        UpgradeOptions(..options.upgrade_options, keepalive: None),
+      )
+      |> result.map_error(UpgradeFailure),
+    )
+    use handshake <- result.try(await_upgrade_detailed(
       opened_connection,
       stream,
       options.timeout,
@@ -350,8 +384,8 @@ pub fn connect_options(options: Options) -> connection.ConnectOptions {
 
 fn close_on_error(
   opened_connection: Connection,
-  result: Result(a, error.GluegunError),
-) -> Result(a, error.GluegunError) {
+  result: Result(a, e),
+) -> Result(a, e) {
   case result {
     Error(error) -> {
       let _ = connection.terminate(opened_connection)
@@ -391,6 +425,24 @@ pub fn with_socket(
   let #(callback_result, cleanup_result) =
     ffi_ws_with_cleanup(fn() { callback(socket) }, fn() { close(socket) })
   with_socket_result(callback_result, cleanup_result)
+}
+
+/// Like `with_socket`, but retain rejected HTTP status and headers.
+///
+/// Callback errors take precedence over close errors. Both are returned as
+/// `UpgradeFailure`; rejection cleanup failures retain the response details.
+pub fn with_socket_detailed(
+  host host: String,
+  port port: Int,
+  path path: String,
+  options options: Options,
+  callback callback: fn(Socket) -> Result(a, error.GluegunError),
+) -> Result(a, UpgradeError) {
+  use socket <- result.try(connect_detailed(host, port, path, options))
+  let #(callback_result, cleanup_result) =
+    ffi_ws_with_cleanup(fn() { callback(socket) }, fn() { close(socket) })
+  with_socket_result(callback_result, cleanup_result)
+  |> result.map_error(UpgradeFailure)
 }
 
 /// Combine callback and cleanup results using `with_socket` error precedence.
@@ -585,11 +637,38 @@ pub fn upgrade(
 /// Call this after `upgrade`. Informational responses are skipped under one
 /// absolute deadline; a zero timeout returns `Timeout` without polling.
 /// Successful handshakes retain the response headers and selected subprotocol.
+/// A rejected HTTP response returns the existing `InvalidMessage`, even when
+/// cleanup fails. Cleanup can add one second and may leave later messages;
+/// use `await_upgrade_detailed` to distinguish that failure.
 pub fn await_upgrade(
   connection connection: Connection,
   stream stream: Stream,
   timeout timeout: Timeout,
 ) -> Result(Handshake, error.GluegunError) {
+  await_upgrade_detailed(connection, stream, timeout)
+  |> result.map_error(legacy_upgrade_error)
+}
+
+/// Wait for an upgrade, preserving the status and headers of HTTP rejections.
+///
+/// After rejection, cleanup has a separate one-second allowance, even when
+/// the upgrade timeout is infinite. It consumes only this stream through its
+/// terminal response, then synchronizes with Gun and drains the stream.
+/// Call from the stream's `reply_to` receiver. A successful cleanup leaves
+/// connection lifecycle messages and other streams in the mailbox.
+/// Do not issue other commands for the upgrade stream after starting it.
+/// `RejectionCleanupFailed` retains the response but may leave queued or
+/// later messages in the receiver's mailbox. The caller owns the connection
+/// and must decide how to handle it; this function never closes a shared connection. A
+/// connection-level event remains in the mailbox and may result in a cleanup
+/// timeout if the connection stays alive for retries.
+/// Finite upgrade flow can stall a rejection body in Gun 2.8, and adding flow
+/// does not reliably resume it. See issue #78 for HTTP/1 cancellation limits.
+pub fn await_upgrade_detailed(
+  connection connection: Connection,
+  stream stream: Stream,
+  timeout timeout: Timeout,
+) -> Result(Handshake, UpgradeError) {
   await_upgrade_until(connection, stream, connection.deadline(timeout))
 }
 
@@ -597,9 +676,9 @@ fn await_upgrade_until(
   connection: Connection,
   stream: Stream,
   deadline: Option(Int),
-) -> Result(Handshake, error.GluegunError) {
+) -> Result(Handshake, UpgradeError) {
   case connection.expired(deadline) {
-    True -> Error(error.Timeout)
+    True -> Error(UpgradeFailure(error.Timeout))
     False -> await_upgrade_next(connection, stream, deadline)
   }
 }
@@ -608,20 +687,32 @@ fn await_upgrade_next(
   connection: Connection,
   stream: Stream,
   deadline: Option(Int),
-) -> Result(Handshake, error.GluegunError) {
-  use received <- result.try(ffi_ws_await(
-    connection,
-    stream,
-    connection.remaining(deadline),
-  ))
+) -> Result(Handshake, UpgradeError) {
+  use received <- result.try(
+    ffi_ws_await(connection, stream, connection.remaining(deadline))
+    |> result.map_error(UpgradeFailure),
+  )
   case received {
     message.Inform(_, _) -> await_upgrade_until(connection, stream, deadline)
-    message.Response(_, _, _)
-    | message.Data(_, _)
+    message.Response(fin, status, headers) ->
+      case ffi_ws_cleanup_rejection(connection, stream, fin) {
+        Ok(Nil) -> Error(Rejected(status, headers))
+        Error(reason) -> Error(RejectionCleanupFailed(status, headers, reason))
+      }
+    message.Data(_, _)
     | message.Trailers(_)
     | message.Push(_, _, _, _)
     | message.Upgrade(_, _)
-    | message.WebSocket(_) -> await_upgrade_from(Ok(received))
+    | message.WebSocket(_) ->
+      await_upgrade_from(Ok(received)) |> result.map_error(UpgradeFailure)
+  }
+}
+
+fn legacy_upgrade_error(reason: UpgradeError) -> error.GluegunError {
+  case reason {
+    Rejected(_, _) | RejectionCleanupFailed(_, _, _) ->
+      error.InvalidMessage("websocket.await_upgrade: expected Upgrade message")
+    UpgradeFailure(reason) -> reason
   }
 }
 
@@ -946,6 +1037,13 @@ fn ffi_ws_await(
   stream: Stream,
   timeout: Timeout,
 ) -> Result(message.Message, error.GluegunError)
+
+@external(erlang, "gluegun_ffi", "ws_cleanup_rejection")
+fn ffi_ws_cleanup_rejection(
+  connection: Connection,
+  stream: Stream,
+  fin: fin.Fin,
+) -> Result(Nil, error.GluegunError)
 
 @external(erlang, "gluegun_ffi", "ws_upgrade")
 fn ffi_ws_upgrade(
