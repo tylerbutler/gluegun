@@ -264,6 +264,10 @@ pub fn with_verify(
 
 Set TLS protocol versions in preference order.
 
+ An explicitly empty list makes `connection.open` return `InvalidOptions`
+ before Gun starts. Leave versions unset to use the secure baseline or
+ Erlang SSL defaults.
+
 ```gleam
 pub fn with_versions(
   TlsOptions,
