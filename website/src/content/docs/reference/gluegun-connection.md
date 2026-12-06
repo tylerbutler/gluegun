@@ -226,7 +226,8 @@ Open a Gun connection to `host:port`.
  or a configured reply receiver; this does not change the owner.
 
  Errors:
- - `InvalidOptions` — the protocol list is empty or Gun rejected the options.
+ - `InvalidOptions` — TLS options are configured with `Tcp`, the protocol
+   list is empty, or Gun rejected the options.
  - `ErlangError` — Gun could not spawn the connection process.
 
 ```gleam
@@ -381,6 +382,9 @@ Set TLS options for TLS or auto-transport connections.
  explicit TLS intent: the connection uses TLS on every port, not only
  port 443, so the configured options are never silently dropped in favor
  of plaintext.
+
+ With `Tcp`, `open` returns `InvalidOptions` before starting Gun, even
+ for an empty `tls.options()`. Use `Auto` or `Tls` with TLS options.
 
 ```gleam
 pub fn with_tls_options(

@@ -1,0 +1,6 @@
+package = "gluegun"
+kind = "Fixed"
+body = """
+TCP connections reject configured TLS options.
+
+`connection.open` now returns `InvalidOptions` before starting Gun when `Tcp` is combined with TLS options, including an empty `tls.options()`. This prevents TLS settings from being silently discarded and the connection opening in plaintext. Use `Auto` or `Tls` when configuring TLS options."""

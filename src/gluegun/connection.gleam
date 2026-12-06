@@ -4,6 +4,7 @@
 //// protocol preferences, then close or shut down the connection. Connections
 //// are Erlang process resources and are available on the Erlang target only.
 
+import gleam/bool
 import gleam/erlang/process.{type Monitor}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -263,6 +264,9 @@ pub fn with_websocket_keepalive(
 /// explicit TLS intent: the connection uses TLS on every port, not only
 /// port 443, so the configured options are never silently dropped in favor
 /// of plaintext.
+///
+/// With `Tcp`, `open` returns `InvalidOptions` before starting Gun, even
+/// for an empty `tls.options()`. Use `Auto` or `Tls` with TLS options.
 pub fn with_tls_options(
   options: ConnectOptions,
   tls_options tls_options: tls.TlsOptions,
@@ -322,13 +326,20 @@ pub fn tls_options(options: ConnectOptions) -> Option(tls.TlsOptions) {
 /// or a configured reply receiver; this does not change the owner.
 ///
 /// Errors:
-/// - `InvalidOptions` — the protocol list is empty or Gun rejected the options.
+/// - `InvalidOptions` — TLS options are configured with `Tcp`, the protocol
+///   list is empty, or Gun rejected the options.
 /// - `ErlangError` — Gun could not spawn the connection process.
 pub fn open(
   options: ConnectOptions,
   host host: String,
   port port: Int,
 ) -> Result(Connection, error.GluegunError) {
+  use <- bool.guard(
+    when: options.transport == Tcp && option.is_some(options.tls_options),
+    return: Error(error.InvalidOptions(
+      "TLS options require Auto or Tls transport",
+    )),
+  )
   case port >= 0 && port <= 65_535 {
     True -> ffi_open(host, port, options_to_ffi(options))
     False -> Error(error.InvalidOptions("port must be between 0 and 65535"))

@@ -1,3 +1,4 @@
+import gleam/erlang/process
 import gleam/http
 import gleam/option.{type Option, None, Some}
 import gluegun/connection
@@ -351,23 +352,57 @@ pub fn keeps_the_resolved_gun_transport_as_tls_when_transport_is_explicitly_tls_
   Nil
 }
 
-pub fn skips_tls_transport_options_for_tcp_connections_test() -> Nil {
-  let tls_options = tls.options() |> tls.with_verify(verify: tls.VerifyPeer)
+pub fn tcp_rejects_empty_tls_options_before_gun_test() -> Nil {
+  connection.options()
+  |> connection.with_transport(connection.Tcp)
+  |> connection.with_tls_options(tls.options())
+  |> assert_tcp_tls_rejected
+}
 
-  let actual_8 = {
-    connection.options()
-    |> connection.with_transport(transport: connection.Tcp)
-    |> connection.with_tls_options(tls_options)
-    |> connection.options_to_ffi
-  }
-  let expected_8 = [
-    connection.TransportOption(connection.Tcp),
-    connection.RetryOption(connection.default_retry_count()),
-    connection.ConnectTimeoutOption(connection.default_timeout()),
-  ]
-  let assert #(True, _, _) = #(actual_8 == expected_8, actual_8, expected_8)
+pub fn tcp_rejects_empty_tls_options_set_before_transport_test() -> Nil {
+  connection.options()
+  |> connection.with_tls_options(tls.options())
+  |> connection.with_transport(connection.Tcp)
+  |> assert_tcp_tls_rejected
+}
+
+pub fn tcp_rejects_configured_tls_options_before_gun_test() -> Nil {
+  connection.options()
+  |> connection.with_transport(connection.Tcp)
+  |> connection.with_tls_options(
+    tls.options()
+    |> tls.with_verify(tls.VerifyPeer)
+    |> tls.with_cacertfile("/fixture/ca.pem"),
+  )
+  |> assert_tcp_tls_rejected
+}
+
+pub fn tcp_rejects_configured_tls_options_set_before_transport_test() -> Nil {
+  connection.options()
+  |> connection.with_tls_options(
+    tls.options()
+    |> tls.with_verify(tls.VerifyPeer)
+    |> tls.with_cacertfile("/fixture/ca.pem"),
+  )
+  |> connection.with_transport(connection.Tcp)
+  |> assert_tcp_tls_rejected
+}
+
+fn assert_tcp_tls_rejected(options: connection.ConnectOptions) -> Nil {
+  let assert Ok(Nil) =
+    with_unopened_server(fn(port, _) {
+      let assert Error(error.InvalidOptions(
+        "TLS options require Auto or Tls transport",
+      )) = connection.open(options, host: "127.0.0.1", port: port)
+      Ok(Nil)
+    })
   Nil
 }
+
+@external(erlang, "gluegun_ws_close_test", "with_unopened_server")
+fn with_unopened_server(
+  callback: fn(Int, process.Pid) -> Result(Nil, error.GluegunError),
+) -> Result(Nil, error.GluegunError)
 
 pub fn applies_the_secure_baseline_when_tls_is_used_and_no_options_are_set_test() -> Nil {
   let options =
@@ -668,8 +703,7 @@ pub fn auto_custom_plain_port_skips_unavailable_ca_loader_test() -> Nil {
 pub fn explicit_tcp_443_skips_unavailable_ca_loader_test() -> Nil {
   assert_plain_preparation(
     connection.options()
-      |> connection.with_transport(connection.Tcp)
-      |> connection.with_tls_options(tls.options()),
+      |> connection.with_transport(connection.Tcp),
     443,
   )
 }
@@ -741,6 +775,20 @@ pub fn public_auto_open_serves_plain_http_on_a_local_custom_port_test() -> Nil {
     message.await(connection, stream, connection.default_timeout())
   let assert Ok(<<"plain HTTP":utf8>>) =
     message.await_body(connection, stream, connection.default_timeout())
+  Nil
+}
+
+pub fn public_tcp_open_without_tls_options_serves_plain_http_test() -> Nil {
+  use server, port <- with_http_server(False)
+  let assert Ok(connection) =
+    connection.options()
+    |> connection.with_transport(connection.Tcp)
+    |> connection.with_protocols([connection.Http1])
+    |> connection.open(host: "127.0.0.1", port: port)
+  use <- with_http_connection(connection)
+  let assert Ok(_) =
+    request.request(connection, http.Post, "/tcp", [], <<>>, request.options())
+  let assert Ok(#("/tcp", <<>>)) = await_http(server)
   Nil
 }
 
