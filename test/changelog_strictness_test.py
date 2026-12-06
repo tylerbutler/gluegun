@@ -19,6 +19,57 @@ SPEC.loader.exec_module(policy)
 REPOSITORY = "tylerbutler/gluegun"
 
 
+class DocumentationLexerTests(unittest.TestCase):
+    def stripped(self, source):
+        return policy.without_documentation(source.encode("utf-8"))
+
+    def test_removes_standalone_documentation_only(self):
+        self.assertEqual(
+            self.stripped("//// module\n  /// function\npub fn f() { 1 } // note\n"),
+            "pub fn f() { 1 } // note\n",
+        )
+
+    def test_preserves_multiline_strings_and_comment_markers(self):
+        source = 'const text = "start\n/// not documentation\n//// neither\nend"\n'
+        self.assertEqual(self.stripped(source), source)
+        changed = source.replace("not documentation", "changed value")
+        self.assertNotEqual(self.stripped(source), self.stripped(changed))
+
+    def test_tracks_escaped_quotes_and_backslashes(self):
+        source = 'const text = "a \\" // still string \\\\ end"\n/// docs\n'
+        self.assertEqual(self.stripped(source), source.removesuffix("/// docs\n"))
+        multiline = 'const text = "a \\\\\\"\n/// still string\nend"\n'
+        self.assertEqual(self.stripped(multiline), multiline)
+        unicode = 'const text = "\\u{1F600}"\n/// docs\n'
+        self.assertEqual(self.stripped(unicode), unicode.removesuffix("/// docs\n"))
+
+    def test_preserves_ordinary_comments_and_code_changes(self):
+        before = '// " ordinary comment\n/// docs\npub const x = 1\n'
+        self.assertNotEqual(
+            self.stripped(before), self.stripped(before.replace("ordinary", "changed")),
+        )
+        self.assertNotEqual(
+            self.stripped(before),
+            self.stripped(before.replace("docs", "new docs").replace("1", "2")),
+        )
+
+    def test_rejects_malformed_and_unsupported_input(self):
+        for source in (
+            'const x = "unterminated\n/// still string\n',
+            'const x = "bad \\q"\n',
+            'const x = "bad \\u{D800}"\n',
+            'const x = "trailing \\\n',
+            "const x = 'unsupported'\n",
+            "const x = £\n",
+            "const x = 1\r/// docs\n",
+            "const x = \x00\n",
+        ):
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                self.stripped(source)
+        with self.assertRaises(UnicodeDecodeError):
+            policy.without_documentation(b"\xff")
+
+
 def write(root, relative, text):
     path = root / relative
     path.parent.mkdir(parents=True, exist_ok=True)
