@@ -319,12 +319,10 @@ pub fn connect(
       opened_connection,
       options.timeout,
     ))
-    use _ <- result.try(
-      case connection.expired(connection.deadline(options.timeout)) {
-        True -> Error(error.Timeout)
-        False -> Ok(Nil)
-      },
-    )
+    use _ <- result.try(case connection.milliseconds(0) == Ok(options.timeout) {
+      True -> Error(error.Timeout)
+      False -> Ok(Nil)
+    })
     use stream <- result.try(upgrade(
       opened_connection,
       protocol,
