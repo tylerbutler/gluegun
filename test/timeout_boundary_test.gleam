@@ -48,6 +48,10 @@ pub fn await_body_zero_test() -> Nil {
   accepted(Body, finite(0))
 }
 
+pub fn await_body_zero_accepts_queued_trailers_test() -> Nil {
+  accepted(BodyTrailers, finite(0))
+}
+
 pub fn await_body_max_test() -> Nil {
   accepted(Body, finite(4_294_967_295))
 }
@@ -138,6 +142,10 @@ fn accepted(kind: Fixture, timeout: connection.Timeout) -> Nil {
         message.await_body(connection, stream, timeout)
       Nil
     }
+    BodyTrailers -> {
+      let assert Ok(<<>>) = message.await_body(connection, stream, timeout)
+      Nil
+    }
     Websocket -> {
       let assert Ok(message.WebSocket(message.Text("hello"))) =
         ws_await(connection, stream, timeout)
@@ -165,6 +173,11 @@ fn rejected(kind: Fixture, value: Int) -> Nil {
         message.await_body(connection, stream, timeout)
       Nil
     }
+    BodyTrailers -> {
+      let assert Error(error.InvalidOptions(_)) =
+        message.await_body(connection, stream, timeout)
+      Nil
+    }
     Websocket -> {
       let assert Error(error.InvalidOptions(_)) =
         ws_await(connection, stream, timeout)
@@ -177,6 +190,7 @@ type Fixture {
   Up
   Message
   Body
+  BodyTrailers
   Websocket
 }
 

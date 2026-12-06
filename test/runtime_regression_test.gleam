@@ -47,7 +47,8 @@ fn paced_body(trailers: Bool, expires: Bool) -> Nil {
             let assert Ok(<<0, 255, 1, 128, 2, 3>>) = result
           }
         }
-        connection.terminate(connection)
+        let assert Ok(Nil) = connection.terminate(connection)
+        assert_released(connection)
       })
     })
   Nil

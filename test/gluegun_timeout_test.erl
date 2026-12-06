@@ -16,6 +16,7 @@ with_fixture(Kind, Consumed, Callback) ->
         up -> {gun_up, Conn, http};
         message -> {gun_data, Conn, Stream, fin, <<"body">>};
         body -> {gun_data, Conn, Stream, fin, <<"body">>};
+        body_trailers -> {gun_trailers, Conn, Stream, [{<<"x-end">>, <<"yes">>}]};
         websocket -> {gun_ws, Conn, Stream, {text, <<"hello">>}}
     end,
     self() ! Sentinel,
