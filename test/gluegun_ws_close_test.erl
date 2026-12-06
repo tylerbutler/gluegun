@@ -3,6 +3,7 @@
 
 -export([with_server/2, owned_connection/0, assert_released/1, timed/1,
     remember_connection/1, remembered_connection/0, error_paths/0, with_tls_server/1,
+    with_paced_tls_server/4,
     assert_exception_cleanup/2, assert_scoped_exception/2,
     cleanup_guard_paths/0,
     with_control_frames/2, queue_control_frame/0, with_unopened_server/1]).
@@ -178,14 +179,7 @@ with_control_frames(Duration, Callback) when is_integer(Duration), Duration > 0 
 
 with_tls_server(Callback) ->
     checked(fun() ->
-        Certificate = public_key:pkix_test_data(#{
-            root => [{digest, sha256}, {key, {rsa, 2048, 65537}}],
-            intermediates => [],
-            peer => [{digest, sha256}, {key, {rsa, 2048, 65537}}, {extensions, [
-                #'Extension'{extnID = ?'id-ce-subjectAltName',
-                    extnValue = [{dNSName, "localhost"}], critical = false}
-            ]}]
-        }),
+        Certificate = tls_certificate(),
         {ok, Listener} = ssl:listen(0, [binary, {active, false},
             {ip, {127, 0, 0, 1}}, {reuseaddr, true},
             {alpn_preferred_protocols, [<<"h2">>, <<"http/1.1">>]} | Certificate]),
@@ -221,6 +215,120 @@ with_tls_server(Callback) ->
             stop_server(Server, Monitor)
         end
     end).
+
+tls_certificate() ->
+    public_key:pkix_test_data(#{
+        root => [{digest, sha256}, {key, {rsa, 2048, 65537}}],
+        intermediates => [],
+        peer => [{digest, sha256}, {key, {rsa, 2048, 65537}}, {extensions, [
+            #'Extension'{extnID = ?'id-ce-subjectAltName',
+                extnValue = [{dNSName, "localhost"}], critical = false}
+        ]}]
+    }).
+
+with_paced_tls_server(HandshakeDelay, UpgradeDelay, Mode, Callback) ->
+    checked(fun() ->
+        Certificate = tls_certificate(),
+        {ok, Listener} = ssl:listen(0, [binary, {active, false},
+            {ip, {127, 0, 0, 1}}, {reuseaddr, true},
+            {alpn_preferred_protocols, [<<"http/1.1">>]} | Certificate]),
+        try
+            {ok, {_, Port}} = ssl:sockname(Listener),
+            {Server, Monitor} = spawn_monitor(fun() ->
+                {ok, Transport} = ssl:transport_accept(Listener, 5000),
+                try
+                    timer:sleep(HandshakeDelay),
+                    Started = erlang:monotonic_time(millisecond),
+                    {ok, Socket} = ssl:handshake(Transport, 5000),
+                    {ok, <<"http/1.1">>} = ssl:negotiated_protocol(Socket),
+                    paced_tls_upgrade(Socket, <<>>, UpgradeDelay, Mode, Started)
+                after ssl:close(Transport)
+                end
+            end),
+            try
+                Owner = self(),
+                Ref = make_ref(),
+                {Caller, CallerMonitor} = spawn_monitor(fun() ->
+                    Outcome = try {returned, Callback(Port, proplists:get_value(
+                        cacerts, Certificate))}
+                    catch Class:Reason:Stack -> {raised, Class, Reason, Stack}
+                    end,
+                    Owner ! {Ref, self(), Outcome},
+                    receive {Ref, stop} -> ok end
+                end),
+                try
+                    receive
+                        {Ref, Caller, {returned, {ok, nil} = Result}} ->
+                            receive
+                                {'DOWN', Monitor, process, Server, normal} -> ok;
+                                {'DOWN', Monitor, process, Server, PeerReason} ->
+                                    error({tls_peer_failed, PeerReason})
+                            after 5000 -> error(tls_peer_timeout)
+                            end,
+                            [] = caller_connections(Caller),
+                            {messages, Messages} = process_info(Caller, messages),
+                            [] = [Message || Message <- Messages, is_tuple(Message),
+                                tuple_size(Message) >= 2,
+                                lists:member(element(1, Message),
+                                    [gun_up, gun_down, gun_upgrade, gun_ws, gun_error])],
+                            Result;
+                        {Ref, Caller, {returned, Result}} -> Result;
+                        {Ref, Caller, {raised, Class, Reason, Stack}} ->
+                            erlang:raise(Class, Reason, Stack);
+                        {'DOWN', CallerMonitor, process, Caller, CallerReason} ->
+                            error({tls_caller_exited, CallerReason})
+                    after 8000 -> error(tls_caller_timeout)
+                    end
+                after
+                    try erlang:suspend_process(Caller)
+                    catch error:badarg -> false
+                    end,
+                    Connections = caller_connections(Caller),
+                    stop_server(Caller, CallerMonitor),
+                    lists:foreach(fun(Connection) ->
+                        ConnectionMonitor = monitor(process, Connection),
+                        stop_server(Connection, ConnectionMonitor)
+                    end, Connections),
+                    receive {Ref, Caller, _} -> ok after 0 -> ok end
+                end
+            after
+                stop_server(Server, Monitor)
+            end
+        after ssl:close(Listener)
+        end
+    end).
+
+paced_tls_upgrade(Socket, Acc, Delay, Mode, Started) when byte_size(Acc) < 16384 ->
+    case binary:match(Acc, <<"\r\n\r\n">>) of
+        nomatch ->
+            {ok, Data} = ssl:recv(Socket, 0, 5000),
+            paced_tls_upgrade(Socket, <<Acc/binary, Data/binary>>, Delay, Mode, Started);
+        _ ->
+            case Mode of
+                <<"timeout">> ->
+                    case ssl:recv(Socket, 0, Delay) of
+                        {error, closed} ->
+                            true = erlang:monotonic_time(millisecond) - Started < 900,
+                            ok;
+                        {error, timeout} ->
+                            ok = tls_upgrade(Socket, Acc),
+                            tls_close(Socket, <<"normal">>)
+                    end;
+                _ ->
+                    timer:sleep(Delay),
+                    ok = tls_upgrade(Socket, Acc),
+                    tls_close(Socket, Mode)
+            end
+    end.
+
+tls_close(Socket, Mode) ->
+    {ok, <<1:1, 0:3, 8:4, 1:1, Length:7>>} = ssl:recv(Socket, 2, 5000),
+    {ok, _} = ssl:recv(Socket, 4 + Length, 5000),
+    case Mode of
+        <<"normal">> -> ok = ssl:send(Socket, <<136, 0>>);
+        <<"stall">> -> ok
+    end,
+    {error, closed} = ssl:recv(Socket, 0, 5000).
 
 tls_upgrade(Socket, Acc) when byte_size(Acc) < 16384 ->
     case binary:match(Acc, <<"\r\n\r\n">>) of

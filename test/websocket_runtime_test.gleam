@@ -772,6 +772,69 @@ pub fn explicitly_insecure_tls_still_permits_disabled_sni_test() -> Nil {
   Nil
 }
 
+pub fn paced_tls_and_upgrade_share_one_setup_timeout_test() -> Nil {
+  paced_setup_timeout(Connect)
+}
+
+pub fn paced_scoped_setup_timeout_skips_callback_and_cleans_up_test() -> Nil {
+  paced_setup_timeout(WithSocket)
+}
+
+fn paced_setup_timeout(call: SynchronousCall) -> Nil {
+  let assert Ok(Nil) =
+    with_paced_tls_server(650, 650, "timeout", fn(port, cas) {
+      let called = process.new_subject()
+      let options = paced_tls_options(cas)
+      let result = case call {
+        Connect ->
+          case websocket.connect("localhost", port, "/", options) {
+            Ok(socket) -> {
+              let _ = websocket.close(socket)
+              Ok(Nil)
+            }
+            Error(reason) -> Error(reason)
+          }
+        WithSocket ->
+          websocket.with_socket("localhost", port, "/", options, fn(_) {
+            process.send(called, Nil)
+            Ok(Nil)
+          })
+      }
+      let assert Error(error.Timeout) = result
+      let assert Error(Nil) = process.receive(called, within: 0)
+      Ok(Nil)
+    })
+  Nil
+}
+
+pub fn paced_setup_keeps_default_receive_and_close_budgets_test() -> Nil {
+  let assert Ok(Nil) =
+    with_paced_tls_server(250, 250, "stall", fn(port, cas) {
+      let assert Ok(socket) =
+        websocket.connect("localhost", port, "/", paced_tls_options(cas))
+      let assert Ok(owner) = owned_connection()
+      let #(received, receive_elapsed) =
+        timed(fn() { websocket.receive_frame(socket) })
+      let #(closed, close_elapsed) = timed(fn() { websocket.close(socket) })
+      let assert Error(error.Timeout) = received
+      let assert Error(error.Timeout) = closed
+      let assert True = receive_elapsed >= 800 && receive_elapsed < 2500
+      let assert True = close_elapsed >= 800 && close_elapsed < 2500
+      assert_released(owner)
+    })
+  Nil
+}
+
+fn paced_tls_options(cas: List(BitArray)) -> websocket.Options {
+  websocket.options()
+  |> websocket.with_connect_options(
+    connection.options()
+    |> connection.with_address_family(connection.Ipv4)
+    |> connection.with_tls_options(tls.options() |> tls.with_cacerts(cas)),
+  )
+  |> websocket.with_timeout(timeout(1000))
+}
+
 fn tls_connect(
   port: Int,
   tls_options: tls.TlsOptions,
@@ -942,6 +1005,14 @@ fn timed(callback: fn() -> a) -> #(a, Int)
 
 @external(erlang, "gluegun_ws_close_test", "with_tls_server")
 fn with_tls_server(
+  callback: fn(Int, List(BitArray)) -> Result(Nil, error.GluegunError),
+) -> Result(Nil, error.GluegunError)
+
+@external(erlang, "gluegun_ws_close_test", "with_paced_tls_server")
+fn with_paced_tls_server(
+  handshake_delay: Int,
+  upgrade_delay: Int,
+  mode: String,
   callback: fn(Int, List(BitArray)) -> Result(Nil, error.GluegunError),
 ) -> Result(Nil, error.GluegunError)
 
