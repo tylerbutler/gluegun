@@ -1,0 +1,16 @@
+package = "gluegun"
+kind = "Added"
+body = '''
+Client header builders state whether they append or replace.
+
+Use `client.add_header` to append a name/value pair while preserving
+duplicates. Use `client.set_header` to remove all case-insensitive matches
+and append the supplied pair. Other headers keep their order, spelling, and
+values; the supplied pair keeps its original spelling and value for dispatch
+validation.
+
+`client.with_header` is deprecated and remains an append-compatible alias.
+Replace it with `client.add_header` to keep the same behavior.
+`client.add_headers` still appends a list, and `client.with_headers` still
+replaces the whole list.
+'''

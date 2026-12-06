@@ -22,7 +22,7 @@ import gluegun/client
 
 fn fetch_json(conn, path, timeout) {
   client.new(http.Get, path)
-  |> client.with_header(
+  |> client.add_header(
     name: "accept",
     value: "application/json",
   )
@@ -52,17 +52,33 @@ before dispatch. A later timeout cannot undo a request that Gun already sent.
 
 ## Headers
 
-Add request headers with `client.with_header`:
+Append request headers with `client.add_header`, preserving duplicates:
 
 ```gleam
 import gleam/http
 client.new(http.Get, "/api/items")
-|> client.with_header(name: "accept", value: "application/json")
-|> client.with_header(name: "user-agent", value: "my-app")
+|> client.add_header(name: "accept", value: "application/json")
+|> client.add_header(name: "user-agent", value: "my-app")
 |> client.send(connection: conn)
 ```
 
-Gluegun normalizes header names before it sends them to Gun. Header values do not change.
+Use `client.set_header` to remove all case-insensitive matches and append the
+supplied pair:
+
+```gleam
+client.new(http.Get, "/api/items")
+|> client.add_header(name: "Accept", value: "text/plain")
+|> client.set_header(name: "accept", value: "application/json")
+```
+
+Other headers keep their order, spelling, and values. The builders keep the
+supplied name and value unchanged. At dispatch, Gluegun validates original
+header names as ASCII HTTP tokens before lowercasing them for Gun. It does not
+change header values.
+
+`client.with_header` is a deprecated alias for `client.add_header`; it still
+appends. `client.add_headers` appends a list, and `client.with_headers` replaces
+the whole list.
 
 ## One-shot functions
 
