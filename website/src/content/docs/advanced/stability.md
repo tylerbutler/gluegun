@@ -20,6 +20,11 @@ record fields, or documented behavior as major-release changes. New functions
 and compatible options require a minor release. Bug fixes and documentation
 corrections require a patch release.
 
+As a narrow exception in 1.x, zero-timeout WebSocket application receives
+and upgrade waits now poll one queued message. A queued target can succeed
+where these calls previously returned `Timeout` without consuming it. This
+exception does not change the general compatibility rules above.
+
 The root `gluegun` facade supports a complete basic HTTP lifecycle. Use the
 named modules for request customization, streaming, and WebSockets.
 

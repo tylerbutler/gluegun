@@ -15,6 +15,59 @@ type SynchronousCall {
   WithSocket
 }
 
+pub fn zero_setup_after_readiness_does_not_dispatch_upgrade_test() -> Nil {
+  let connection = current_connection()
+  let options = websocket.options() |> websocket.with_timeout(timeout(0))
+  let result =
+    websocket.connect_after_up(connection, connection.Http1, "/", options)
+  let assert True = no_cast()
+  let assert Error(error.Timeout) = result
+  let assert Ok(_) =
+    websocket.upgrade(
+      connection,
+      connection.Http1,
+      "/",
+      [],
+      websocket.upgrade_options(),
+    )
+  let assert False = no_cast()
+  Nil
+}
+
+pub fn zero_setup_after_http1_readiness_closes_without_upgrade_test() -> Nil {
+  assert_zero_setup_after_readiness(Connect)
+}
+
+pub fn zero_scoped_setup_after_http1_readiness_suppresses_callback_test() -> Nil {
+  assert_zero_setup_after_readiness(WithSocket)
+}
+
+fn assert_zero_setup_after_readiness(call: SynchronousCall) -> Nil {
+  let assert Ok(Nil) =
+    with_server("no_upgrade", fn(port) {
+      let assert Ok(connection) = open(port, 0)
+      with_connection(connection, fn() {
+        let options = websocket.options() |> websocket.with_timeout(timeout(0))
+        let called = process.new_subject()
+        let setup =
+          websocket.connect_after_up(connection, connection.Http1, "/", options)
+        let result = case call {
+          Connect -> result.map(setup, fn(_) { Nil })
+          WithSocket ->
+            websocket.with_socket_from(setup, fn(_) {
+              process.send(called, Nil)
+              Ok(Nil)
+            })
+        }
+        let released = assert_released(connection)
+        let assert Error(error.Timeout) = result
+        let assert Error(Nil) = process.receive(called, within: 0)
+        released
+      })
+    })
+  Nil
+}
+
 pub fn connect_rejects_another_reply_to_before_opening_test() -> Nil {
   rejects_another_reply_to(Connect, timeout(50))
 }
@@ -398,13 +451,26 @@ pub fn informational_responses_do_not_reset_the_upgrade_deadline_test() -> Nil {
   Nil
 }
 
-pub fn zero_upgrade_budget_does_not_consume_a_queued_upgrade_test() -> Nil {
+pub fn zero_upgrade_budget_polls_a_queued_upgrade_test() -> Nil {
   let #(connection, stream, raw) = incoming_upgrade()
+  let assert Ok(_) = websocket.await_upgrade(connection, stream, timeout(0))
+  let assert Ok(_) = message.decode(raw)
   let assert Error(error.Timeout) =
     websocket.await_upgrade(connection, stream, timeout(0))
-  let assert Ok(_) = message.decode(raw)
-  let assert Ok(message.Upgrade(_, _)) =
-    message.await(connection, stream, timeout(500))
+  Nil
+}
+
+pub fn zero_upgrade_budget_skips_one_inform_and_preserves_the_upgrade_test() -> Nil {
+  let connection = current_connection()
+  let stream = stream_ref()
+  let unrelated = process.new_subject()
+  process.send(unrelated, 42)
+  send_message(mailbox_inform(connection, stream, 103, []))
+  send_message(mailbox_upgrade(connection, stream, ["websocket"], []))
+  let assert Error(error.Timeout) =
+    websocket.await_upgrade(connection, stream, timeout(0))
+  let assert Ok(42) = process.receive(unrelated, within: 0)
+  let assert Ok(_) = websocket.await_upgrade(connection, stream, timeout(0))
   Nil
 }
 
@@ -860,6 +926,25 @@ fn incoming_upgrade() -> #(
 @external(erlang, "gluegun_ffi_test", "current_connection")
 fn current_connection() -> connection.Connection
 
+@external(erlang, "gluegun_selector_test", "send_message")
+fn send_message(raw: message.GunMessage) -> Nil
+
+@external(erlang, "gluegun_ffi_test", "mailbox_inform_message")
+fn mailbox_inform(
+  connection: connection.Connection,
+  stream: request.Stream,
+  status: Int,
+  headers: List(request.Header),
+) -> message.GunMessage
+
+@external(erlang, "gluegun_ffi_test", "mailbox_upgrade_message")
+fn mailbox_upgrade(
+  connection: connection.Connection,
+  stream: request.Stream,
+  protocols: List(String),
+  headers: List(request.Header),
+) -> message.GunMessage
+
 @external(erlang, "gluegun_ffi_test", "invalid_connection")
 fn invalid_connection() -> connection.Connection
 
@@ -868,6 +953,12 @@ fn stream_ref() -> request.Stream
 
 @external(erlang, "gluegun_runtime_regression_test", "no_cast")
 fn no_cast() -> Bool
+
+@external(erlang, "gluegun_runtime_regression_test", "with_connection")
+fn with_connection(
+  connection: connection.Connection,
+  callback: fn() -> Result(Nil, error.GluegunError),
+) -> Result(Nil, error.GluegunError)
 
 @external(erlang, "gluegun_runtime_regression_test", "incoming")
 fn incoming(
