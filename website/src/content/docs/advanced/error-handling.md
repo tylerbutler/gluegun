@@ -43,6 +43,11 @@ form valid Gleam values returns `DecodeError`. Invalid outgoing frames or a
 message sequence that does not match the operation returns `InvalidMessage`.
 Unexpected runtime failures remain `ErlangError`.
 
+`request.request` and `request.start_stream` can return `InvalidOptions` or
+`ErlangError` at dispatch. Connection and stream failures arrive asynchronously
+and surface when receiving with `message.await` or collecting with `client`.
+Malformed incoming messages return `DecodeError` from `message.await`.
+
 Errors can also come before any network activity. Finite timeouts accept 0 through 4_294_967_295 milliseconds, inclusive, as
 supported by OTP 27. Use `connection.infinity()` for no limit. Retry counts
 must be non-negative. Flow credit must be positive; TLS depth accepts 0 through
