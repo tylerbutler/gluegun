@@ -34,8 +34,10 @@ pub type GluegunError {
   /// Fix the options and retry.
   InvalidOptions(String)
   /// An outgoing frame is invalid, or the high-level
-  /// `client` helpers received push/upgrade/WebSocket on a regular request.
-  /// Use the low-level `request`/`message` APIs for those flows.
+  /// `client` helpers received upgrade/WebSocket on a regular request.
+  /// Use the low-level `request`/`message` APIs for those flows. Valid HTTP/2
+  /// pushes are cancelled without failing the parent; malformed pushes return
+  /// `DecodeError`.
   InvalidMessage(String)
   /// The requested feature is not supported (e.g. WebSocket over HTTP/2).
   /// Choose an alternative protocol or transport.

@@ -77,7 +77,18 @@ These are `gluegun/message` variants. Stop receiving for that response at
 Trailers end the response without a separate `Data(fin.Fin, ...)`.
 Do not wait for trailers after `Fin`.
 
-HTTP/2 server push comes as `message.Push(stream, …)`. It holds a new stream. You can wait for that stream or cancel it. Protocol upgrade flows give `message.Upgrade(...)`. After a successful WebSocket upgrade, frames come as `message.WebSocket(frame)`. The high-level `client` functions reject `Push`, `Upgrade`, and `WebSocket` with `InvalidMessage`. Use the low-level loop for these messages.
+HTTP/2 server push comes as `message.Push(stream, …)`. It holds a new stream.
+You can wait for that stream or cancel it. The high-level `client` functions
+cancel valid pushes and continue collecting the parent under the original
+deadline. They also cancel promises queued at successful completion without
+cancelling the parent. Cancellation is asynchronous: an immediate drain does
+not clean messages or promises that arrive later. Use the low-level loop to
+accept pushed responses.
+
+Protocol upgrade flows give `message.Upgrade(...)`. After a successful
+WebSocket upgrade, frames come as `message.WebSocket(frame)`. The high-level
+`client` functions still reject `Upgrade` and `WebSocket` with `InvalidMessage`,
+and malformed pushes return `DecodeError`.
 
 ## Read response chunks
 
