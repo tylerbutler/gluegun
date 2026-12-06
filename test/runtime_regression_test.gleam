@@ -50,9 +50,11 @@ fn paced_body(trailers: Bool, expires: Bool) -> Nil {
         case expires {
           True -> {
             let assert Error(error.Timeout) = result
+            Nil
           }
           False -> {
             let assert Ok(<<0, 255, 1, 128, 2, 3>>) = result
+            Nil
           }
         }
         let assert Ok(Nil) = connection.terminate(connection)
