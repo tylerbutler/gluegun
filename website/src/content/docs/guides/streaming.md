@@ -91,8 +91,10 @@ arrive instead of collecting the full body.
 Its finite timeout is one budget for the full body, not a fresh timeout for
 each chunk. At zero, it can read one queued body message or error; a non-final
 chunk returns `Timeout` even if a final message is queued. `Infinity` has no
-deadline. A timeout does not cancel the stream, and consumed chunks cannot be
-recovered. The budget does not limit the number of bytes collected.
+deadline. A timeout does not cancel the stream. Messages selected at expiry,
+including terminal messages and errors, may already be consumed and cannot be
+recovered. Cancel the stream or terminate the connection when abandoning it.
+The budget does not limit the number of bytes collected.
 
 ## Stream control
 

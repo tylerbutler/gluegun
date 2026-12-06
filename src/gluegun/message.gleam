@@ -212,7 +212,8 @@ pub fn await(
 /// At zero, one queued body message or error can be read without waiting.
 /// A non-final chunk at expiry returns `Timeout`, even if a final message is
 /// queued. `Infinity` waits without a deadline. A timeout does not cancel the
-/// stream; chunks already consumed cannot be recovered.
+/// stream. Messages selected at expiry, including terminal messages and errors,
+/// may already be consumed and cannot be recovered.
 ///
 /// Errors: `Timeout`, `ConnectionDown`, `ConnectionError`, `StreamError`,
 /// `ErlangError`.
