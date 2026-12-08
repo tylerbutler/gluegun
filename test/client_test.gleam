@@ -81,7 +81,7 @@ pub fn zero_collection_budget_post_does_not_send_request_bytes_test() -> Nil {
 pub fn request_builder_sets_request_fields_test() -> Nil {
   let actual_1 = {
     client.new(http.Get, "/")
-    |> client.with_header("accept", "application/json")
+    |> client.add_header("accept", "application/json")
     |> client.with_body(<<"":utf8>>)
     |> client.with_timeout(timeout(1000))
     |> client.inspect_request
@@ -124,6 +124,98 @@ pub fn request_builder_add_headers_appends_request_headers_test() -> Nil {
       timeout: connection.default_timeout(),
     )
   let assert #(True, _, _) = #(actual_3 == expected_3, actual_3, expected_3)
+  Nil
+}
+
+pub fn request_builder_add_header_preserves_duplicates_test() -> Nil {
+  let actual =
+    client.new(http.Get, "/")
+    |> client.add_header("Accept", " \tfirst \u{212A}\u{00E9}\t ")
+    |> client.add_header("accept", "")
+    |> client.add_header("Accept", "third")
+    |> client.inspect_request
+  let assert True =
+    actual.headers
+    == [
+      #("Accept", " \tfirst \u{212A}\u{00E9}\t "),
+      #("accept", ""),
+      #("Accept", "third"),
+    ]
+  Nil
+}
+
+pub fn request_builder_set_header_removes_all_mixed_case_matches_test() -> Nil {
+  let actual =
+    client.new(http.Get, "/")
+    |> client.with_headers([
+      #("X-First", " \tMiXeD \u{212A}\u{00E9}\t "),
+      #("Accept", "first"),
+      #("X-Other", ""),
+      #("aCcEpT", "second"),
+      #("X-Other", "\tsecond\t"),
+      #("ACCEPT", "third"),
+    ])
+    |> client.set_header("aCCept", " \tnew \u{212A}\u{00E9}\t ")
+    |> client.inspect_request
+  let assert True =
+    actual.headers
+    == [
+      #("X-First", " \tMiXeD \u{212A}\u{00E9}\t "),
+      #("X-Other", ""),
+      #("X-Other", "\tsecond\t"),
+      #("aCCept", " \tnew \u{212A}\u{00E9}\t "),
+    ]
+  Nil
+}
+
+pub fn request_builder_set_header_appends_absent_name_test() -> Nil {
+  let actual =
+    client.new(http.Get, "/")
+    |> client.add_header("X-First", "first")
+    |> client.set_header("Accept", "application/json")
+    |> client.inspect_request
+  let assert True =
+    actual.headers == [#("X-First", "first"), #("Accept", "application/json")]
+  Nil
+}
+
+pub fn request_builder_set_header_appends_to_empty_headers_test() -> Nil {
+  let actual =
+    client.new(http.Get, "/")
+    |> client.set_header("Accept", "")
+    |> client.inspect_request
+  let assert True = actual.headers == [#("Accept", "")]
+  Nil
+}
+
+pub fn request_builder_set_header_repeated_replacement_test() -> Nil {
+  let actual =
+    client.new(http.Get, "/")
+    |> client.set_header("Accept", "first")
+    |> client.add_header("X-Other", "unchanged")
+    |> client.set_header("ACCEPT", "second")
+    |> client.set_header("accept", "third")
+    |> client.inspect_request
+  let assert True =
+    actual.headers == [#("X-Other", "unchanged"), #("accept", "third")]
+  Nil
+}
+
+pub fn request_builder_set_header_preserves_other_request_fields_test() -> Nil {
+  let original =
+    client.new(http.Post, "/items?Case=Keep")
+    |> client.with_body(<<0, 255>>)
+    |> client.with_timeout(timeout(1000))
+  let actual =
+    original
+    |> client.set_header("Accept", "application/json")
+    |> client.inspect_request
+  let expected = client.inspect_request(original)
+  let assert True =
+    actual
+    == client.RequestFields(..expected, headers: [
+      #("Accept", "application/json"),
+    ])
   Nil
 }
 

@@ -1,5 +1,6 @@
 import gleam/http
 import gleam/string
+import gluegun/client
 import gluegun/connection
 import gluegun/error
 import gluegun/request
@@ -7,6 +8,92 @@ import gluegun/websocket
 
 // Each payload/entry-point combination is a separately selectable Unitest test.
 // U+212A lowercases to ASCII "k": validating only after lowercase is unsafe.
+pub fn client_add_header_rejects_kelvin_test() -> Nil {
+  reject_client("\u{212A}", client.add_header)
+}
+
+pub fn client_set_header_rejects_kelvin_test() -> Nil {
+  reject_client("\u{212A}", client.set_header)
+}
+
+pub fn client_add_header_rejects_embedded_kelvin_test() -> Nil {
+  reject_client("X-\u{212A}ey", client.add_header)
+}
+
+pub fn client_set_header_rejects_embedded_kelvin_test() -> Nil {
+  reject_client("X-\u{212A}ey", client.set_header)
+}
+
+pub fn client_add_header_rejects_accented_name_test() -> Nil {
+  reject_client("X-\u{00C9}", client.add_header)
+}
+
+pub fn client_set_header_rejects_accented_name_test() -> Nil {
+  reject_client("X-\u{00C9}", client.set_header)
+}
+
+pub fn client_add_header_rejects_long_s_test() -> Nil {
+  reject_client("X-\u{017F}", client.add_header)
+}
+
+pub fn client_set_header_rejects_long_s_test() -> Nil {
+  reject_client("X-\u{017F}", client.set_header)
+}
+
+pub fn client_set_header_does_not_match_existing_kelvin_to_ascii_test() -> Nil {
+  preserve_invalid_client_header("\u{212A}", "k")
+}
+
+pub fn client_set_header_does_not_match_existing_embedded_kelvin_to_ascii_test() -> Nil {
+  preserve_invalid_client_header("X-\u{212A}ey", "x-key")
+}
+
+pub fn client_set_header_does_not_match_existing_accented_name_to_ascii_test() -> Nil {
+  preserve_invalid_client_header("X-\u{00C9}", "x-e")
+}
+
+pub fn client_set_header_does_not_match_existing_long_s_to_ascii_test() -> Nil {
+  preserve_invalid_client_header("X-\u{017F}", "x-s")
+}
+
+fn reject_client(
+  name: String,
+  builder: fn(client.Request, String, String) -> client.Request,
+) -> Nil {
+  let built =
+    client.new(http.Post, "/upload")
+    |> client.add_header("X-Valid", "first")
+    |> builder(name, " \tunchanged \u{212A}\u{00E9}\t ")
+  let fields = client.inspect_request(built)
+  let assert True =
+    fields.headers
+    == [
+      #("X-Valid", "first"),
+      #(name, " \tunchanged \u{212A}\u{00E9}\t "),
+    ]
+  assert_client_rejected(built)
+}
+
+fn preserve_invalid_client_header(name: String, ascii_name: String) -> Nil {
+  let built =
+    client.new(http.Get, "/")
+    |> client.add_header(name, "original")
+    |> client.set_header(ascii_name, "replacement")
+  let fields = client.inspect_request(built)
+  let assert True =
+    fields.headers == [#(name, "original"), #(ascii_name, "replacement")]
+  assert_client_rejected(built)
+}
+
+fn assert_client_rejected(built: client.Request) -> Nil {
+  let actual = client.send(built, connection: current_connection())
+  let cast = has_outgoing_cast()
+  let expected = Error(error.InvalidOptions("Request(InvalidHeaderName)"))
+  let assert #(True, _, _) = #(actual == expected, actual, expected)
+  let assert False = cast
+  Nil
+}
+
 pub fn request_per_call_rejects_kelvin_test() -> Nil {
   reject_request("\u{212A}", False)
 }
