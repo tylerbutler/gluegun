@@ -68,6 +68,212 @@ fn assert_zero_setup_after_readiness(call: SynchronousCall) -> Nil {
   Nil
 }
 
+pub fn detailed_rejection_preserves_401_headers_and_cleans_empty_response_test() -> Nil {
+  rejection(401, "empty")
+}
+
+pub fn detailed_rejection_preserves_404_headers_and_cleans_delayed_body_test() -> Nil {
+  rejection(404, "body")
+}
+
+pub fn detailed_rejection_preserves_503_headers_and_cleans_trailers_test() -> Nil {
+  rejection(503, "trailers")
+}
+
+fn rejection(status: Int, mode: String) -> Nil {
+  let assert Ok(Nil) =
+    with_rejection_server(status, mode, fn(port) {
+      let assert Ok(opened) = open(port, 0)
+      let assert Ok(stream) =
+        websocket.upgrade(
+          opened,
+          connection.Http1,
+          "/",
+          [],
+          websocket.upgrade_options(),
+        )
+      let other = queue_rejection_unrelated(opened)
+      let result =
+        websocket.await_upgrade_detailed(opened, stream, timeout(500))
+      let clean = assert_rejection_clean(opened, stream)
+      assert_rejection_unrelated(opened, other)
+      let cleanup = connection.terminate(opened)
+      let assert Error(websocket.Rejected(actual, headers)) = result
+      let assert True = actual == status
+      let assert True = list.contains(headers, #("www-authenticate", "Bearer"))
+      let assert Ok(Nil) = clean
+      cleanup
+    })
+  Nil
+}
+
+pub fn rejection_cleanup_reports_stream_error_after_terminal_test() -> Nil {
+  let assert Error(error.StreamError(_)) =
+    probe_rejection_barrier("stream_error")
+  Nil
+}
+
+pub fn rejection_cleanup_reports_disconnected_barrier_test() -> Nil {
+  let assert Error(error.ConnectionDown(_)) =
+    probe_rejection_barrier("not_connected")
+  Nil
+}
+
+pub fn rejection_cleanup_bounds_late_barrier_test() -> Nil {
+  let assert Error(error.Timeout) = probe_rejection_barrier("late")
+  Nil
+}
+
+pub fn detailed_rejection_reports_stalled_finite_flow_cleanup_test() -> Nil {
+  let assert Ok(Nil) =
+    with_rejection_server(401, "flow", fn(port) {
+      let assert Ok(opened) = open(port, 0)
+      let assert Ok(upgrade) =
+        websocket.with_flow(websocket.upgrade_options(), 1)
+      let assert Ok(stream) =
+        websocket.upgrade(opened, connection.Http1, "/", [], upgrade)
+      let result =
+        websocket.await_upgrade_detailed(opened, stream, timeout(500))
+      let cleanup = connection.terminate(opened)
+      let assert Error(websocket.RejectionCleanupFailed(
+        401,
+        headers,
+        error.Timeout,
+      )) = result
+      let assert True = list.contains(headers, #("www-authenticate", "Bearer"))
+      cleanup
+    })
+  Nil
+}
+
+pub fn detailed_rejection_reports_incomplete_body_cleanup_test() -> Nil {
+  let assert Ok(Nil) =
+    with_rejection_server(503, "stall", fn(port) {
+      let assert Ok(opened) = open(port, 0)
+      let assert Ok(stream) =
+        websocket.upgrade(
+          opened,
+          connection.Http1,
+          "/",
+          [],
+          websocket.upgrade_options(),
+        )
+      let result =
+        websocket.await_upgrade_detailed(opened, stream, timeout(500))
+      let cleanup = connection.terminate(opened)
+      let assert Error(websocket.RejectionCleanupFailed(503, _, error.Timeout)) =
+        result
+      cleanup
+    })
+  Nil
+}
+
+pub fn detailed_rejection_reports_close_after_fin_test() -> Nil {
+  closed_rejection("close_fin")
+}
+
+pub fn detailed_rejection_reports_close_delimited_body_test() -> Nil {
+  closed_rejection("close_body")
+}
+
+fn closed_rejection(mode: String) -> Nil {
+  let assert Ok(Nil) =
+    with_rejection_server(503, mode, fn(port) {
+      let assert Ok(opened) = open(port, 0)
+      let assert Ok(stream) =
+        websocket.upgrade(
+          opened,
+          connection.Http1,
+          "/",
+          [],
+          websocket.upgrade_options(),
+        )
+      let result =
+        websocket.await_upgrade_detailed(opened, stream, timeout(500))
+      let cleanup = connection.terminate(opened)
+      let assert Error(websocket.RejectionCleanupFailed(503, _, _)) = result
+      cleanup
+    })
+  Nil
+}
+
+pub fn detailed_connect_preserves_rejection_test() -> Nil {
+  let assert Ok(Nil) =
+    with_rejection_server(401, "empty", fn(port) {
+      let result =
+        websocket.connect_detailed("127.0.0.1", port, "/", websocket.options())
+      let assert Error(websocket.Rejected(401, headers)) = result
+      let assert True = list.contains(headers, #("www-authenticate", "Bearer"))
+      Ok(Nil)
+    })
+  Nil
+}
+
+pub fn detailed_scoped_connect_preserves_rejection_test() -> Nil {
+  let assert Ok(Nil) =
+    with_rejection_server(404, "empty", fn(port) {
+      let result =
+        websocket.with_socket_detailed(
+          "127.0.0.1",
+          port,
+          "/",
+          websocket.options(),
+          fn(_) { Ok(Nil) },
+        )
+      let assert Error(websocket.Rejected(404, headers)) = result
+      let assert True = list.contains(headers, #("www-authenticate", "Bearer"))
+      Ok(Nil)
+    })
+  Nil
+}
+
+pub fn legacy_await_upgrade_preserves_rejection_error_test() -> Nil {
+  let assert Ok(Nil) =
+    with_rejection_server(503, "body", fn(port) {
+      let assert Ok(opened) = open(port, 0)
+      let assert Ok(stream) =
+        websocket.upgrade(
+          opened,
+          connection.Http1,
+          "/",
+          [],
+          websocket.upgrade_options(),
+        )
+      let result = websocket.await_upgrade(opened, stream, timeout(500))
+      let cleanup = connection.terminate(opened)
+      let assert Error(error.InvalidMessage(
+        "websocket.await_upgrade: expected Upgrade message",
+      )) = result
+      cleanup
+    })
+  Nil
+}
+
+pub fn detailed_connect_accepts_informational_responses_test() -> Nil {
+  let assert Ok(Nil) =
+    with_server("inform", fn(port) {
+      let assert Ok(socket) =
+        websocket.connect_detailed(
+          "127.0.0.1",
+          port,
+          "/",
+          websocket.options()
+            |> websocket.with_timeout(connection.infinity()),
+        )
+      websocket.close(socket)
+    })
+  Nil
+}
+
+pub fn detailed_await_upgrade_preserves_timeout_test() -> Nil {
+  let #(connection, stream, raw) = incoming_upgrade()
+  let assert Ok(_) =
+    websocket.await_upgrade_detailed(connection, stream, timeout(0))
+  let assert Ok(_) = message.decode(raw)
+  let assert Error(websocket.UpgradeFailure(error.Timeout)) =
+    websocket.await_upgrade_detailed(connection, stream, timeout(0))
+  Nil
+}
 pub fn connect_rejects_another_reply_to_before_opening_test() -> Nil {
   rejects_another_reply_to(Connect, timeout(50))
 }
@@ -1135,6 +1341,33 @@ fn with_server(
   mode: String,
   callback: fn(Int) -> Result(Nil, error.GluegunError),
 ) -> Result(Nil, error.GluegunError)
+
+@external(erlang, "gluegun_ws_rejection_test", "with_server")
+fn with_rejection_server(
+  status: Int,
+  mode: String,
+  callback: fn(Int) -> Result(Nil, error.GluegunError),
+) -> Result(Nil, error.GluegunError)
+
+@external(erlang, "gluegun_ws_rejection_test", "probe_barrier")
+fn probe_rejection_barrier(mode: String) -> Result(Nil, error.GluegunError)
+
+@external(erlang, "gluegun_ws_rejection_test", "assert_clean")
+fn assert_rejection_clean(
+  connection: connection.Connection,
+  stream: request.Stream,
+) -> Result(Nil, error.GluegunError)
+
+@external(erlang, "gluegun_ws_rejection_test", "queue_unrelated")
+fn queue_rejection_unrelated(
+  connection: connection.Connection,
+) -> request.Stream
+
+@external(erlang, "gluegun_ws_rejection_test", "assert_unrelated")
+fn assert_rejection_unrelated(
+  connection: connection.Connection,
+  stream: request.Stream,
+) -> Nil
 
 @external(erlang, "gluegun_ws_close_test", "with_unopened_server")
 fn with_unopened_server(

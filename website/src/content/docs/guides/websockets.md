@@ -26,6 +26,46 @@ reduce it. Preparation, mailbox scans, scheduling, and cleanup can add elapsed
 time. On setup failure, Gluegun returns the original error and uses a separate
 supervisor-stop allowance to release the connection.
 
+## Rejected upgrades
+
+Use `connect_detailed`, `with_socket_detailed`, or `await_upgrade_detailed`
+when the HTTP status and headers matter. For example:
+
+```gleam
+import gluegun/websocket
+
+pub fn connect_with_details() {
+  case websocket.connect_detailed("localhost", 8080, "/echo", websocket.options()) {
+    Error(websocket.Rejected(401, headers)) -> Error(#(401, headers))
+    Error(websocket.Rejected(status, headers)) -> Error(#(status, headers))
+    Error(websocket.RejectionCleanupFailed(status, headers, _)) ->
+      Error(#(status, headers))
+    Error(websocket.UpgradeFailure(_)) -> Error(#(0, []))
+    Ok(socket) -> {
+      let _ = websocket.close(socket)
+      Ok(Nil)
+    }
+  }
+}
+```
+
+`Rejected` means the response reached its terminal marker and cleanup was
+verified. `RejectionCleanupFailed` retains the same status and headers plus a
+typed reason. The low-level receiver still owns its connection; later messages
+may arrive after cleanup fails. Terminate or otherwise manage that connection
+according to the application's ownership rules. The high-level helpers
+terminate their owned connection on failure.
+
+Do not issue other commands for the upgrade stream after starting it. In
+particular, a postponed cancellation can otherwise produce a later error.
+Cleanup has a separate one-second allowance beyond the upgrade timeout. Gun
+2.8 can stall a rejection body when finite upgrade flow is exhausted; adding
+flow does not reliably resume it. This qualified behavior does not solve the
+unconditional cleanup gap. For the HTTP/1 cancellation limitation, see
+[issue #78](https://github.com/tylerbutler/gluegun/issues/78).
+The legacy helpers keep their `InvalidMessage` mapping for HTTP rejections,
+including cleanup failures.
+
 :::caution[HTTP/2 not supported]
 Gun does not support WebSocket over HTTP/2 (RFC 8441).
 `websocket.upgrade(conn, protocol, path, headers, options)` rejects `Http2`

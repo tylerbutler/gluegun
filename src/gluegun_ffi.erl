@@ -22,6 +22,7 @@
     ws_upgrade/4,
     ws_send/3,
     ws_await/3,
+    ws_cleanup_rejection/3,
     monotonic_milliseconds/0,
     ws_peer_close/0,
     ws_record_peer_close/2,
@@ -530,6 +531,78 @@ ws_await_message(ConnPid, StreamRef, Timeout) ->
         end
     after erlang:demonitor(Monitor, [flush])
     end.
+
+%% Gun 2.8 stores an upgrade stream as a WebSocket record, so cancellation and
+%% update_flow cannot reliably find it by its public reference. Wait for the
+%% actual response terminal instead; the stream_info call only orders Gun's
+%% sends after that terminal, it does not establish terminality.
+ws_cleanup_rejection(ConnPid, StreamRef, Fin) ->
+    with_normalize(stream_erlang, fun() ->
+        Deadline = monotonic_milliseconds() + 1000,
+        Monitor = erlang:monitor(process, ConnPid),
+        try
+            Result = case ws_rejection_terminal(ConnPid, StreamRef, Fin, Monitor, Deadline) of
+                ok -> ws_rejection_barrier(ConnPid, StreamRef, Deadline);
+                {error, _} = Error -> Error
+            end,
+            ws_rejection_first_error(Result,
+                ws_rejection_drain(ConnPid, StreamRef, Deadline, ok))
+        after erlang:demonitor(Monitor, [flush])
+        end
+    end).
+
+ws_rejection_terminal(_, _, fin, _, _) -> ok;
+ws_rejection_terminal(ConnPid, StreamRef, no_fin, Monitor, Deadline) ->
+    case lifecycle_remaining(Deadline) of
+        0 -> {error, timeout};
+        Remaining ->
+            receive
+                {gun_data, ConnPid, StreamRef, fin, _} -> ok;
+                {gun_data, ConnPid, StreamRef, nofin, _} ->
+                    ws_rejection_terminal(ConnPid, StreamRef, no_fin, Monitor, Deadline);
+                {gun_trailers, ConnPid, StreamRef, _} -> ok;
+                {gun_error, ConnPid, StreamRef, Reason} -> {error, {stream_error, Reason}};
+                {'DOWN', Monitor, process, ConnPid, Reason} -> {error, {connection_down, Reason}}
+            after Remaining -> {error, timeout}
+            end
+    end.
+
+ws_rejection_barrier(ConnPid, StreamRef, Deadline) ->
+    case lifecycle_remaining(Deadline) of
+        0 -> {error, timeout};
+        Remaining ->
+            try gen_statem:call(ConnPid, {stream_info, StreamRef}, Remaining) of
+                {ok, _} -> ok;
+                {error, Reason} -> {error, {connection_down, Reason}}
+            catch
+                exit:{timeout, _} -> {error, timeout};
+                exit:{calling_self, _} -> {error, {erlang_error, calling_self}};
+                exit:{Reason, {gen_statem, call, _}} -> {error, {connection_down, Reason}}
+            end
+    end.
+
+ws_rejection_drain(ConnPid, StreamRef, Deadline, Result) ->
+    case lifecycle_remaining(Deadline) of
+        0 -> ws_rejection_first_error(Result, {error, timeout});
+        _ ->
+            receive
+                {gun_data, ConnPid, StreamRef, _, _} ->
+                    ws_rejection_drain(ConnPid, StreamRef, Deadline, Result);
+                {gun_trailers, ConnPid, StreamRef, _} ->
+                    ws_rejection_drain(ConnPid, StreamRef, Deadline, Result);
+                {gun_response, ConnPid, StreamRef, _, _, _} ->
+                    ws_rejection_drain(ConnPid, StreamRef, Deadline, Result);
+                {gun_inform, ConnPid, StreamRef, _, _} ->
+                    ws_rejection_drain(ConnPid, StreamRef, Deadline, Result);
+                {gun_error, ConnPid, StreamRef, Reason} ->
+                    ws_rejection_drain(ConnPid, StreamRef, Deadline,
+                        ws_rejection_first_error(Result, {error, {stream_error, Reason}}))
+            after 0 -> Result
+            end
+    end.
+
+ws_rejection_first_error({error, _} = Error, _) -> Error;
+ws_rejection_first_error(ok, Result) -> Result.
 
 ws_upgrade(ConnPid, Path, Headers, WsOptions) ->
     try
