@@ -260,7 +260,7 @@ Await the next Gun message for a stream.
  where you need messages as they arrive.
 
  Errors: `Timeout`, `ConnectionDown`, `ConnectionError`, `StreamError`,
- `InvalidMessage`, `ErlangError`.
+ `DecodeError`, `ErlangError`.
 
 ```gleam
 pub fn await(
