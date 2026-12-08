@@ -195,10 +195,17 @@ with_logs(Mode, Callback) ->
         {links, Links} = process_info(self(), links),
         {trap_exit, TrapExit} = process_info(self(), trap_exit),
         Events = drain_logs(Tag, []),
-        Killed = [Report || #{msg := {report,
-                #{label := {supervisor, child_terminated}, report := Report}}} <- Events,
-            proplists:get_value(reason, Report) =:= killed],
-        [] = Killed,
+        case Mode of
+            <<"clean">> ->
+                [] = [Report || #{level := error, msg := {report,
+                        #{label := {supervisor, _}, report := Report}}} <- Events,
+                    proplists:get_value(supervisor, Report) =:= {local, gun_conns_sup}];
+            _ ->
+                Killed = [Report || #{msg := {report,
+                        #{label := {supervisor, child_terminated}, report := Report}}} <- Events,
+                    proplists:get_value(reason, Report) =:= killed],
+                [] = Killed
+        end,
         Warnings = [Args || #{level := warning, msg := {Format, Args}} <- Events,
             Format =:= "Gluegun connection supervisor-stop cleanup failed: ~p"],
         case Mode of
