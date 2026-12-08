@@ -1,0 +1,9 @@
+package = "gluegun"
+kind = "Fixed"
+body = '''
+Reject invalid connection ports and empty TLS versions.
+
+`connection.open` now returns `InvalidOptions` for destination port 0 and for
+an explicitly empty TLS version list. Empty versions are rejected for both
+verification modes before Gun starts, including when retries are configured.
+'''

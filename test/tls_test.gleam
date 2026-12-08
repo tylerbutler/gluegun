@@ -46,11 +46,41 @@ pub fn tls12_rejects_tls13_only_cipher_list_before_gun_test() -> Nil {
   |> assert_no_usable_ciphers
 }
 
-pub fn empty_versions_have_no_usable_explicit_cipher_test() -> Nil {
-  tls.options()
-  |> tls.with_versions([])
-  |> tls.with_ciphers([tls13_cipher])
-  |> assert_no_usable_ciphers
+pub fn empty_versions_are_rejected_before_gun_test() -> Nil {
+  let actual =
+    tls.options()
+    |> tls.with_versions([])
+    |> prepare_tls_ciphers
+  let assert Error(error.InvalidOptions("Tls(EmptyVersions)")) = actual
+  Nil
+}
+
+pub fn public_open_rejects_empty_versions_for_verify_peer_without_starting_gun_test() -> Nil {
+  assert_empty_versions_rejected_without_start(tls.VerifyPeer)
+}
+
+pub fn public_open_rejects_empty_versions_for_verify_none_without_starting_gun_test() -> Nil {
+  assert_empty_versions_rejected_without_start(tls.VerifyNone)
+}
+
+fn assert_empty_versions_rejected_without_start(verify: tls.VerifyMode) -> Nil {
+  let assert Ok(retry) = connection.retry_count(1)
+  let tls_options =
+    tls.options()
+    |> tls.with_verify(verify)
+    |> tls.with_versions([])
+
+  let assert Ok(Nil) =
+    with_unopened_server(fn(port, _receiver) {
+      let assert Error(error.InvalidOptions(_)) =
+        connection.options()
+        |> connection.with_transport(connection.Tls)
+        |> connection.with_retry(retry)
+        |> connection.with_tls_options(tls_options)
+        |> connection.open(host: "127.0.0.1", port:)
+      Ok(Nil)
+    })
+  Nil
 }
 
 pub fn tls13_accepts_compatible_cipher_test() -> Nil {
@@ -213,6 +243,11 @@ fn prepare_tls_ciphers(
 fn prepared_tls_cipher_summary(
   options: List(connection.ConnectOption),
 ) -> Result(#(Option(List(String)), Option(List(String))), error.GluegunError)
+
+@external(erlang, "gluegun_ws_close_test", "with_unopened_server")
+fn with_unopened_server(
+  callback: fn(Int, process.Pid) -> Result(Nil, error.GluegunError),
+) -> Result(Nil, error.GluegunError)
 
 @external(erlang, "gluegun_ffi_test", "with_runtime_tls_versions")
 fn with_runtime_tls_versions(
