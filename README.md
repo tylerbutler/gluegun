@@ -162,12 +162,21 @@ fn decode_body(collected: response.Response(BitArray)) {
   Ok(response.Response(..collected, response: decoded))
 }
 ```
+Valid HTTP/2 pushes do not fail collection. The client cancels and drains each
+promised stream, then continues the parent response under the original deadline.
+It also discovers and cancels promises queued when the parent completes, without
+cancelling that successful parent. Upgrades and WebSocket messages still return
+`InvalidMessage`; malformed pushes return `DecodeError`. Use the low-level API
+to accept pushed responses.
+
 Collection can fail, for example when the timeout expires. The client then
 tries to cancel that stream and drain its queued messages, and it does the
 same for any stream that the server pushed with it. It returns the original
 error and keeps the connection and its other streams open; a cleanup failure
-only produces a warning. Cancellation is asynchronous, so a message in transit
-can arrive after the drain. If you need strict mailbox isolation, use the
+only produces a warning and does not replace a successful parent response.
+Cancellation is asynchronous, so a message or promise in transit
+can arrive after the immediate drain; it does not clean future mail.
+If you need strict mailbox isolation, use the
 low-level API in a separate receiving process.
 
 ## Use the root module for short programs

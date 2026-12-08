@@ -71,8 +71,10 @@ Caller passed options Gun rejected (e.g. non-positive flow window).
 ##### `InvalidMessage(String)`
 
 An outgoing frame is invalid, or the high-level
- `client` helpers received push/upgrade/WebSocket on a regular request.
- Use the low-level `request`/`message` APIs for those flows.
+ `client` helpers received upgrade/WebSocket on a regular request.
+ Use the low-level `request`/`message` APIs for those flows. Valid HTTP/2
+ pushes are cancelled without failing the parent; malformed pushes return
+ `DecodeError`.
 
 ##### `UnsupportedFeature(String)`
 

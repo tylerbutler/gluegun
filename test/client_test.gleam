@@ -296,17 +296,7 @@ pub fn invalid_message_handling_rejects_informational_responses_after_the_final_
   Nil
 }
 
-pub fn invalid_message_handling_rejects_push_upgrade_and_websocket_messages_test() -> Nil {
-  let stream = stream_ref()
-
-  let actual_10 =
-    client.collect_messages([
-      Ok(message.Push(stream, http.Get, "/pushed", [])),
-    ])
-  let expected_10 =
-    Error(error.InvalidMessage("HTTP helper received push message"))
-  let assert #(True, _, _) = #(actual_10 == expected_10, actual_10, expected_10)
-
+pub fn invalid_message_handling_rejects_upgrade_and_websocket_messages_test() -> Nil {
   let actual_11 =
     client.collect_messages([Ok(message.Upgrade(["websocket"], []))])
   let expected_11 =
@@ -470,12 +460,12 @@ pub fn failed_stream_cleanup_defines_the_late_message_drain_race_test() -> Nil {
   Nil
 }
 
-pub fn rejected_push_before_headers_cancels_the_promised_stream_test() -> Nil {
+pub fn push_before_headers_cancels_the_promised_stream_test() -> Nil {
   let assert Ok(Nil) = push_cleanup(False)
   Nil
 }
 
-pub fn rejected_push_during_body_cancels_the_promised_stream_test() -> Nil {
+pub fn push_during_body_cancels_the_promised_stream_test() -> Nil {
   let assert Ok(Nil) = push_cleanup(True)
   Nil
 }
@@ -485,18 +475,92 @@ pub fn malformed_push_cancels_the_promised_stream_and_keeps_decode_error_test() 
   Nil
 }
 
-pub fn http2_rejected_push_before_headers_preserves_concurrent_request_test() -> Nil {
+pub fn http2_push_before_headers_preserves_concurrent_request_test() -> Nil {
   let assert Ok(Nil) = http2_push_cleanup("headers")
   Nil
 }
 
-pub fn http2_rejected_push_during_body_preserves_concurrent_request_test() -> Nil {
+pub fn http2_push_during_body_preserves_concurrent_request_test() -> Nil {
   let assert Ok(Nil) = http2_push_cleanup("body")
   Nil
 }
 
 pub fn http2_queued_push_cleanup_preserves_concurrent_request_test() -> Nil {
   let assert Ok(Nil) = http2_push_cleanup("cleanup")
+  Nil
+}
+
+pub fn http2_queued_push_at_success_preserves_concurrent_request_test() -> Nil {
+  let assert Ok(Nil) = http2_push_cleanup("success_cleanup")
+  Nil
+}
+
+pub fn queued_promise_cleanup_preserves_parent_and_application_mail_test() -> Nil {
+  let assert Ok(Nil) = promises_cleanup(False)
+  Nil
+}
+
+pub fn queued_promise_cleanup_drains_after_cancel_failure_test() -> Nil {
+  let assert Ok(Nil) = promises_cleanup(True)
+  Nil
+}
+
+pub fn response_collection_preserves_all_parent_fields_across_pushes_test() -> Nil {
+  let headers = [#("set-cookie", "a=1"), #("set-cookie", "b=2")]
+  let trailers = [#("x-checksum", "abc")]
+  let informational = [
+    http_response.Response(status: 100, headers: [], body: Nil),
+    http_response.Response(
+      status: 103,
+      headers: [#("link", "/asset")],
+      body: Nil,
+    ),
+  ]
+  let assert Ok(collected) =
+    client.collect_messages([
+      Ok(message.Inform(100, [])),
+      Ok(message.Push(stream_ref(), http.Get, "/first", [])),
+      Ok(message.Inform(103, [#("link", "/asset")])),
+      Ok(message.Response(fin.NoFin, 201, headers)),
+      Ok(message.Data(fin.NoFin, <<0, 255>>)),
+      Ok(message.Push(stream_ref(), http.Get, "/second", [])),
+      Ok(message.Data(fin.NoFin, <<"tail">>)),
+      Ok(message.Trailers(trailers)),
+    ])
+  let assert True =
+    collected
+    == response.Response(
+      response: http_response.Response(status: 201, headers: headers, body: <<
+        0,
+        255,
+        "tail":utf8,
+      >>),
+      trailers: trailers,
+      informational: informational,
+    )
+  Nil
+}
+
+pub fn pushes_do_not_restart_the_original_collection_deadline_test() -> Nil {
+  let observed = process.new_subject()
+  let request_fn = fn(_, _, _, _, _, _) { Ok(stream_ref()) }
+  let await_fn = fn(_, _, wait) {
+    process.send(observed, connection.deadline(wait))
+    process.sleep(20)
+    Ok(message.Push(stream_ref(), http.Get, "/asset", []))
+  }
+  let assert Error(error.Timeout) =
+    client.get_with(
+      invalid_connection(),
+      "/",
+      [],
+      timeout(70),
+      request_fn,
+      await_fn,
+    )
+  let assert Ok(Some(first)) = process.receive(observed, within: 0)
+  let assert Ok(Some(second)) = process.receive(observed, within: 0)
+  let assert True = second <= first + 5
   Nil
 }
 
@@ -579,3 +643,6 @@ fn malformed_push_cleanup() -> Result(Nil, String)
 
 @external(erlang, "gluegun_http2_test", "http2_push_cleanup")
 fn http2_push_cleanup(mode: String) -> Result(Nil, String)
+
+@external(erlang, "gluegun_client_test", "promises_cleanup")
+fn promises_cleanup(invalid_connection: Bool) -> Result(Nil, String)

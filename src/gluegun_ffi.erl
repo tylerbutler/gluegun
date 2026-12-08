@@ -16,6 +16,7 @@
     await_body/3,
     cancel/2,
     cleanup_stream/2,
+    cleanup_promises/2,
     update_flow/3,
     flush/1,
     ws_upgrade/4,
@@ -326,8 +327,8 @@ await(ConnPid, StreamRef, Timeout) ->
         {error, _} = Error -> Error
     end.
 
-%% The collecting client rejects pushes, including malformed ones. Preserve
-%% their handle before decoding can turn the consumed push into only an error.
+%% The collecting client ignores valid pushes and cleans their streams.
+%% Preserve malformed pushes' handles before decoding returns only an error.
 %% Low-level await deliberately leaves lifecycle decisions to its caller.
 client_await(ConnPid, StreamRef, Timeout) ->
     case await_raw(ConnPid, StreamRef, Timeout) of
@@ -405,6 +406,29 @@ cancel(ConnPid, StreamRef) ->
 cleanup_stream(ConnPid, StreamRef) ->
     cleanup_streams(ConnPid, [StreamRef], #{}, {ok, nil}).
 
+%% Result(Nil, GluegunError). After successful collection, cancel only queued
+%% promises and their descendants, never the parent (even through a cycle).
+%% Preserve parent response messages, other streams and application mail.
+%% Like drain_stream, this immediate scan is not a barrier for late promises.
+cleanup_promises(ConnPid, StreamRef) ->
+    Promised = drain_promises(StreamRef, []),
+    cleanup_streams(ConnPid, Promised, #{StreamRef => true}, {ok, nil}).
+
+drain_promises(StreamRef, Promised) ->
+    receive
+        {gun_push, _, StreamRef, Child, _, _, _} ->
+            drain_promises(StreamRef, promised_stream(Child, Promised));
+        {gun_push, _, StreamRef, Child, _, _, _, _} ->
+            drain_promises(StreamRef, promised_stream(Child, Promised))
+    after 0 -> lists:reverse(Promised)
+    end.
+
+promised_stream(Child, Promised) ->
+    case valid_stream_ref(Child) of
+        true -> [Child | Promised];
+        false -> Promised
+    end.
+
 cleanup_streams(_ConnPid, [], _Seen, Result) -> Result;
 cleanup_streams(ConnPid, [StreamRef | Rest], Seen, Result) ->
     case is_map_key(StreamRef, Seen) of
@@ -440,9 +464,9 @@ first_cleanup_error({ok, nil}, Result) -> Result.
 drain_stream(StreamRef, Promised) ->
     receive
         {gun_push, _, StreamRef, Child, _, _, _} ->
-            drain_stream(StreamRef, [Child | Promised]);
+            drain_stream(StreamRef, promised_stream(Child, Promised));
         {gun_push, _, StreamRef, Child, _, _, _, _} ->
-            drain_stream(StreamRef, [Child | Promised]);
+            drain_stream(StreamRef, promised_stream(Child, Promised));
         {gun_inform, _, StreamRef, _, _} -> drain_stream(StreamRef, Promised);
         {gun_response, _, StreamRef, _, _, _} -> drain_stream(StreamRef, Promised);
         {gun_data, _, StreamRef, _, _} -> drain_stream(StreamRef, Promised);

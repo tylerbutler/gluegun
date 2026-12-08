@@ -140,7 +140,8 @@ protocol_http1_headers(Socket) ->
 %% Result(Nil, String), called by the Gleam client regression entrypoints.
 http2_push_cleanup(Mode) ->
     try
-        true = lists:member(Mode, [<<"headers">>, <<"body">>, <<"cleanup">>, <<"malformed">>]),
+        true = lists:member(Mode, [<<"headers">>, <<"body">>, <<"cleanup">>,
+            <<"success_cleanup">>, <<"malformed">>]),
         {ok, Listener} = gen_tcp:listen(0,
             [binary, {active, false}, {ip, {127,0,0,1}}, {reuseaddr, true}]),
         {ok, {_, Port}} = inet:sockname(Listener),
@@ -158,12 +159,14 @@ http2_push_cleanup(Mode) ->
                 {ok, Other} = gluegun@request:request(Conn, get, <<"/other">>,
                     [], <<>>, gluegun@request:options()),
                 Next = make_ref(),
+                Application = make_ref(),
+                self() ! {application_message, Application},
                 Request = fun(C, Method, Path, Headers, Body, Opts) ->
                     {ok, Stream} = gluegun@request:request(C, Method, Path, Headers, Body, Opts),
                     %% Last event in one peer write. Selecting it leaves real
                     %% PUSH_PROMISE and unfinished promised bodies queued.
                     receive
-                        {gun_data, C, Stream, nofin, <<"barrier">>} -> ok
+                        {gun_data, C, Other, nofin, <<"barrier">>} -> ok
                     after 2000 -> error({missing_push_barrier, process_info(self(), messages)})
                     end,
                     {messages, Mail} = process_info(self(), messages),
@@ -171,11 +174,17 @@ http2_push_cleanup(Mode) ->
                         Pid =:= C, Parent =:= Stream],
                     2 = length(Promised),
                     case Mode of
-                        <<"body">> ->
+                        Reordered when Reordered =:= <<"body">>;
+                                Reordered =:= <<"success_cleanup">> ->
                             %% Cowlib bundled with Gun 2.2 only accepts pushes
                             %% before response HEADERS. Defer consuming those
                             %% real push events until the collector has consumed
                             %% these real response/body events instead.
+                            receive
+                                {gun_inform, C, Stream, 103, Hints} ->
+                                    self() ! {Next, {ok, {inform, 103, Hints}}}
+                            after 0 -> error(missing_parent_informational)
+                            end,
                             receive
                                 {gun_response, C, Stream, nofin, 200, H} ->
                                     self() ! {Next, {ok, {response, no_fin, 200, H}}}
@@ -185,6 +194,23 @@ http2_push_cleanup(Mode) ->
                                 {gun_data, C, Stream, nofin, <<"part">>} ->
                                     self() ! {Next, {ok, {data, no_fin, <<"part">>}}}
                             after 0 -> error(missing_parent_body)
+                            end,
+                            case Reordered of
+                                <<"success_cleanup">> ->
+                                    %% Select the real parent's remaining
+                                    %% response, leaving promises for cleanup
+                                    %% at successful completion, not await.
+                                    receive
+                                        {gun_data, C, Stream, nofin, <<"done">>} ->
+                                            self() ! {Next, {ok, {data, no_fin, <<"done">>}}}
+                                    after 0 -> error(missing_parent_final_body)
+                                    end,
+                                    receive
+                                        {gun_trailers, C, Stream, Trailers} ->
+                                            self() ! {Next, {ok, {trailers, Trailers}}}
+                                    after 0 -> error(missing_parent_trailers)
+                                    end;
+                                <<"body">> -> ok
                             end;
                         _ -> ok
                     end,
@@ -193,7 +219,8 @@ http2_push_cleanup(Mode) ->
                 end,
                 Await = case Mode of
                     <<"cleanup">> -> fun(_, _, _) -> {error, timeout} end;
-                    <<"body">> -> fun(C, S, T) ->
+                    ReorderedMode when ReorderedMode =:= <<"body">>;
+                            ReorderedMode =:= <<"success_cleanup">> -> fun(C, S, T) ->
                         receive {Next, Event} -> Event
                         after 0 -> gluegun_ffi:await(C, S, T)
                         end
@@ -209,8 +236,14 @@ http2_push_cleanup(Mode) ->
                 case Mode of
                     <<"cleanup">> -> {error, timeout} = Result;
                     <<"malformed">> -> {error, {decode_error, <<"InvalidUtf8">>}} = Result;
-                    _ -> {error, {invalid_message,
-                        <<"HTTP helper received push message">>}} = Result
+                    _ ->
+                        {ok, Response} = Result,
+                        200 = gluegun@response:status(Response),
+                        [{<<"x-parent">>, <<"intact">>}] = gluegun@response:headers(Response),
+                        <<"partdone">> = gluegun@response:body(Response),
+                        [{<<"x-end">>, <<"yes">>}] = gluegun@response:trailers(Response),
+                        [{response, 103, [{<<"link">>, <<"/style">>}], nil}] =
+                            gluegun@response:informational(Response)
                 end,
                 case Mode of
                     <<"malformed">> -> ok;
@@ -239,10 +272,20 @@ http2_push_cleanup(Mode) ->
                 {ok, {response, no_fin, 200, _}} =
                     gluegun_ffi:await(Conn, Other, {milliseconds, 2000}),
                 {ok, {data, fin, <<"unrelated">>}} =
-                    gluegun_ffi:await(Conn, Other, {milliseconds, 2000})
+                    gluegun_ffi:await(Conn, Other, {milliseconds, 2000}),
+                receive {application_message, Application} -> ok
+                after 0 -> error(lost_application_message) end
             after
                 gun:close(Conn),
                 gun:flush(Conn)
+            end,
+            %% Validate resets ordered after the expected child cancellations,
+            %% before teardown can discard the peer's monitor result.
+            receive
+                {'DOWN', Monitor, process, Server, normal} -> ok;
+                {'DOWN', Monitor, process, Server, ShutdownReason} ->
+                    error({push_peer_shutdown_failed, ShutdownReason})
+            after 2000 -> error(push_peer_shutdown_timeout)
             end
         after
             gen_tcp:close(Listener),
@@ -281,10 +324,21 @@ serve_push_cleanup(Listener, Owner, Port, Mode) ->
         end,
         {Push, _} = cow_hpack:encode(PushHeaders ++ BadHeaders),
         {Headers, _} = cow_hpack:encode([{<<":status">>, <<"200">>}]),
-        ParentHeaders = cow_http2:headers(Parent, nofin, Headers),
-        Body = case Mode of
-            <<"body">> -> cow_http2:data(Parent, nofin, <<"part">>);
-            _ -> []
+        Success = lists:member(Mode, [<<"headers">>, <<"body">>, <<"success_cleanup">>]),
+        {ParentBlock, _} = cow_hpack:encode([
+            {<<":status">>, <<"200">>}, {<<"x-parent">>, <<"intact">>}]),
+        {Inform, _} = cow_hpack:encode([
+            {<<":status">>, <<"103">>}, {<<"link">>, <<"/style">>}]),
+        {Trailers, _} = cow_hpack:encode([{<<"x-end">>, <<"yes">>}]),
+        ParentHeaders = cow_http2:headers(Parent, nofin, ParentBlock),
+        Body = case Success of
+            true -> cow_http2:data(Parent, nofin, <<"part">>);
+            false -> []
+        end,
+        Ending = case Success of
+            true -> [cow_http2:data(Parent, nofin, <<"done">>),
+                cow_http2:headers(Parent, fin, Trailers)];
+            false -> []
         end,
         {Sibling, CancelIDs} = case Mode of
             %% Public get starts awaiting immediately: a second promise can
@@ -295,26 +349,45 @@ serve_push_cleanup(Listener, Owner, Port, Mode) ->
                 cow_http2:push_promise(Parent, 4, Push),
                 cow_http2:headers(4, nofin, Headers),
                 cow_http2:data(4, nofin, <<"unfinished sibling">>)
-            ], [Parent, 2, 4]}
+            ], case Success of true -> [2, 4]; false -> [Parent, 2, 4] end}
+        end,
+        Barrier = case Mode of
+            <<"malformed">> -> [];
+            _ -> cow_http2:data(Other, nofin, <<"barrier">>)
         end,
         ok = gen_tcp:send(Socket, [
             cow_http2:push_promise(Parent, 2, Push),
             cow_http2:headers(2, nofin, Headers),
             cow_http2:data(2, nofin, <<"unfinished first">>),
             Sibling,
-            ParentHeaders, Body,
-            cow_http2:data(Parent, nofin, <<"barrier">>)
+            cow_http2:headers(Parent, nofin, Inform),
+            ParentHeaders, Body, Ending,
+            cow_http2:headers(Other, nofin, Headers),
+            Barrier
         ]),
         Buffered = push_cancels(Socket, Rest, CancelIDs),
         Owner ! {push_cancelled, self()},
         %% An unrelated concurrent request succeeds only after all expected
         %% exact RST_STREAM CANCEL (wire code 8) frames have arrived.
-        ok = gen_tcp:send(Socket, [
-            cow_http2:headers(Other, nofin, Headers),
-            cow_http2:data(Other, fin, <<"unrelated">>)
-        ]),
-        wait_closed(Socket, Buffered)
+        ok = gen_tcp:send(Socket, cow_http2:data(Other, fin, <<"unrelated">>)),
+        case Success of
+            true -> push_wait_closed(Socket, Buffered, Parent);
+            false -> wait_closed(Socket, Buffered)
+        end
     after gen_tcp:close(Socket)
+    end.
+
+push_wait_closed(Socket, Buffer, Parent) ->
+    case cow_http2:parse(Buffer) of
+        {ok, {rst_stream, Parent, _}, _} -> error(successful_parent_cancelled);
+        {ok, _, Rest} -> push_wait_closed(Socket, Rest, Parent);
+        more ->
+            case gen_tcp:recv(Socket, 0, 2000) of
+                {error, closed} -> ok;
+                {ok, Data} -> push_wait_closed(Socket, <<Buffer/binary, Data/binary>>, Parent);
+                Other -> error({push_peer_close_failed, Other})
+            end;
+        Other -> error({invalid_push_shutdown_frame, Other})
     end.
 
 push_cancels(_Socket, Buffer, []) -> Buffer;
