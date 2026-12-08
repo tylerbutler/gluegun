@@ -446,13 +446,15 @@ timed(Callback) ->
     Result = Callback(),
     {Result, erlang:monotonic_time(millisecond) - Start}.
 
-serve(Listener, Parent, <<"no_upgrade_request">>) ->
+serve(Listener, Parent, Name)
+    when Name =:= <<"no_upgrade_request">>; Name =:= <<"no_upgrade">> ->
     {ok, Socket} = gen_tcp:accept(Listener, 2000),
     try
         {error, closed} = gen_tcp:recv(Socket, 0, 2000),
         Parent ! {released, self()}
     after gen_tcp:close(Socket)
     end;
+
 serve(Listener, Parent, Name) ->
     {ok, Socket} = gen_tcp:accept(Listener, 2000),
     try

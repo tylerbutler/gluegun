@@ -1,5 +1,8 @@
 -module(gluegun_socket_receive_control_test).
--export([capture_update_flow/0, no_flow_cast/0]).
+-export([capture_update_flow/0, no_flow_cast/0, socket_receive_state/1]).
+
+socket_receive_state({socket, _, _, _, PeerClose, _}) ->
+    {atomics:get(PeerClose, 1) =:= 1, atomics:get(PeerClose, 2)}.
 
 %% Capture the typed payload dispatched by websocket.update_flow.
 capture_update_flow() ->

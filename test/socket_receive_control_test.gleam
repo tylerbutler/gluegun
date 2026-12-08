@@ -100,15 +100,49 @@ pub fn long_application_override_does_not_extend_stalled_close_test() -> Nil {
   Nil
 }
 
-pub fn zero_application_override_preserves_a_queued_control_for_raw_zero_test() -> Nil {
+pub fn zero_application_override_skips_one_control_and_preserves_next_frame_test() -> Nil {
   let #(owner, stream) = queue_control_frame()
   let socket = websocket.socket(owner, stream, timeout(100))
+  assert socket_receive_state(socket) == #(False, 0)
+  send_message(frame(owner, stream, message.Text("next")))
   let assert Error(error.Timeout) =
     websocket.receive_app_frame_within(socket, timeout(0))
-  let assert Ok(message.Ping(<<>>)) =
+  assert socket_receive_state(socket) == #(False, 1)
+  let assert Ok(message.Text("next")) =
     websocket.receive_frame_within(socket, timeout(0))
+  assert socket_receive_state(socket) == #(False, 2)
   let assert Error(error.Timeout) =
     websocket.receive_frame_within(socket, timeout(0))
+  assert socket_receive_state(socket) == #(False, 2)
+  Nil
+}
+
+pub fn zero_application_receive_records_peer_close_once_test() -> Nil {
+  let owner = current_connection()
+  let stream = stream_ref()
+  let socket = websocket.socket(owner, stream, timeout(100))
+  send_message(frame(owner, stream, message.Close))
+  let assert Ok(message.Close) =
+    websocket.receive_app_frame_within(socket, timeout(0))
+  assert socket_receive_state(socket) == #(True, 1)
+  let assert Error(error.Timeout) =
+    websocket.receive_app_frame_within(socket, timeout(0))
+  assert socket_receive_state(socket) == #(True, 1)
+  Nil
+}
+
+pub fn zero_application_receive_skips_pong_without_draining_text_test() -> Nil {
+  let owner = current_connection()
+  let stream = stream_ref()
+  let socket = websocket.socket(owner, stream, timeout(100))
+  send_message(frame(owner, stream, message.Pong(<<>>)))
+  send_message(frame(owner, stream, message.Text("next")))
+  let assert Error(error.Timeout) =
+    websocket.receive_app_frame_within(socket, timeout(0))
+  assert socket_receive_state(socket) == #(False, 1)
+  let assert Ok(message.Text("next")) =
+    websocket.receive_app_frame_within(socket, timeout(0))
+  assert socket_receive_state(socket) == #(False, 2)
   Nil
 }
 
@@ -294,6 +328,16 @@ fn with_control_frames(
 @external(erlang, "gluegun_ws_close_test", "queue_control_frame")
 fn queue_control_frame() -> #(connection.Connection, request.Stream)
 
+@external(erlang, "gluegun_selector_test", "send_message")
+fn send_message(raw: message.GunMessage) -> Nil
+
+@external(erlang, "gluegun_selector_test", "frame")
+fn frame(
+  connection: connection.Connection,
+  stream: request.Stream,
+  frame: message.Frame,
+) -> message.GunMessage
+
 @external(erlang, "gluegun_ws_close_test", "timed")
 fn timed(callback: fn() -> a) -> #(a, Int)
 
@@ -313,6 +357,9 @@ fn stream_ref() -> request.Stream
 
 @external(erlang, "gluegun_socket_receive_control_test", "no_flow_cast")
 fn no_flow_cast() -> Bool
+
+@external(erlang, "gluegun_socket_receive_control_test", "socket_receive_state")
+fn socket_receive_state(socket: websocket.Socket) -> #(Bool, Int)
 
 @external(erlang, "gluegun_socket_receive_control_test", "capture_update_flow")
 fn capture_update_flow() -> Result(

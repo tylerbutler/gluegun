@@ -30,6 +30,11 @@ exception: readiness and upgrade share one budget instead of each receiving
 the full timeout. Some connections that previously succeeded can now return
 `Timeout`. This exception does not change the other compatibility guarantees.
 
+As a narrow exception in 1.x, zero-timeout WebSocket application receives
+and upgrade waits now poll one queued message. A queued target can succeed
+where these calls previously returned `Timeout` without consuming it. This
+exception does not change the general compatibility rules above.
+
 The root `gluegun` facade supports a complete basic HTTP lifecycle. Use the
 named modules for request customization, streaming, and WebSockets.
 

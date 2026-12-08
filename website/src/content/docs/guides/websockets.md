@@ -171,9 +171,10 @@ text, binary, or close frame. It does not send another pong. Use
 
 Each `receive_app_frame` call uses one total deadline from the socket's
 configured timeout. Skipped control frames do not restart the deadline.
-`Infinity` permits an unlimited wait. A zero timeout returns `Error(Timeout)`
-without consuming queued frames. `receive_frame` waits for one frame using
-the socket's timeout.
+`Infinity` permits an unlimited wait. A zero timeout polls one queued frame.
+If that frame is a ping or pong, the call returns `Error(Timeout)` and leaves
+the next frame queued. `receive_frame` waits for one frame using the socket's
+timeout.
 
 Use `receive_frame_within(socket, timeout)` or
 `receive_app_frame_within(socket, timeout)` to set the timeout for one call.
@@ -184,9 +185,10 @@ After a receive returns `Error(Timeout)`, you can continue to send and receive
 on the socket. You must still close it when you finish.
 
 `receive_app_frame_within` uses one total deadline while skipping ping and
-pong frames. A zero application timeout consumes no queued frames.
-`receive_frame_within` keeps raw receive's polling behavior: a zero timeout
-can consume a frame that is already queued.
+pong frames. `receive_frame_within` also polls a queued frame at zero timeout.
+`await_upgrade` polls one queued message at zero timeout; if it is an
+informational response, the call returns `Error(Timeout)` and leaves the next
+message queued.
 
 When you send control frames yourself, Gluegun checks them against the protocol limits. You can send up to 125 bytes in a Ping or Pong payload. A `CloseWithReason`
 reason must contain valid UTF-8 and at most 123 bytes. The close code uses two
