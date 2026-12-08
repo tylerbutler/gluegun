@@ -1585,6 +1585,7 @@ validate_request_headers(Headers) ->
 %% converting to an integer, so arbitrarily long lengths remain safe to inspect.
 validate_request_headers(Headers, websocket) ->
     Normalized = validate_request_headers(Headers),
+    lists:foreach(fun reject_websocket_handshake_header/1, Normalized),
     case lists:keyfind(<<"content-length">>, 1, Normalized) of
         false -> ok;
         {_, Value} ->
@@ -1594,6 +1595,24 @@ validate_request_headers(Headers, websocket) ->
             end
     end,
     Normalized.
+
+reject_websocket_handshake_header({Name, _}) ->
+    case Name of
+        <<"sec-websocket-protocol">> ->
+            error({invalid_options, {request, {forbidden_websocket_header, Name,
+                <<"Use websocket.with_subprotocols">>}}});
+        <<"sec-websocket-extensions">> ->
+            error({invalid_options, {request, {forbidden_websocket_header, Name,
+                <<"Use websocket.with_compress">>}}});
+        <<"connection">> -> forbidden_websocket_header(Name);
+        <<"upgrade">> -> forbidden_websocket_header(Name);
+        <<"sec-websocket-key">> -> forbidden_websocket_header(Name);
+        <<"sec-websocket-version">> -> forbidden_websocket_header(Name);
+        _ -> ok
+    end.
+
+forbidden_websocket_header(Name) ->
+    error({invalid_options, {request, {forbidden_websocket_header, Name}}}).
 
 validate_header_name(Name) ->
     NameBin = to_binary(Name),

@@ -338,6 +338,13 @@ timed(Callback) ->
     Result = Callback(),
     {Result, erlang:monotonic_time(millisecond) - Start}.
 
+serve(Listener, Parent, <<"no_upgrade_request">>) ->
+    {ok, Socket} = gen_tcp:accept(Listener, 2000),
+    try
+        {error, closed} = gen_tcp:recv(Socket, 0, 2000),
+        Parent ! {released, self()}
+    after gen_tcp:close(Socket)
+    end;
 serve(Listener, Parent, Name) ->
     {ok, Socket} = gen_tcp:accept(Listener, 2000),
     try
@@ -368,6 +375,13 @@ serve(Listener, Parent, Name) ->
                     <<"single_protocol">> ->
                         true = binary:match(Headers,
                             <<"sec-websocket-protocol: chat\r\n">>) =/= nomatch,
+                        <<"Sec-WebSocket-Protocol: chat\r\n">>;
+                    <<"custom_headers">> ->
+                        true = binary:match(Headers, <<"authorization: example\r\n">>) =/= nomatch,
+                        true = binary:match(Headers, <<"origin: https://example.com\r\n">>) =/= nomatch,
+                        true = binary:match(Headers, <<"x-custom: value\r\n">>) =/= nomatch,
+                        true = binary:match(Headers, <<"sec-websocket-protocol: chat\r\n">>) =/= nomatch,
+                        true = binary:match(Headers, <<"sec-websocket-extensions: permessage-deflate">>) =/= nomatch,
                         <<"Sec-WebSocket-Protocol: chat\r\n">>;
                     _ -> <<>>
                 end,
@@ -464,6 +478,7 @@ exchange(Socket, Name) ->
                 <<"inform">> -> reply_close(Socket);
                 <<"subprotocols">> -> reply_close(Socket);
                 <<"single_protocol">> -> reply_close(Socket);
+                <<"custom_headers">> -> reply_close(Socket);
                 <<"peer_close">> -> await_closed(Socket);
                 <<"peer_reason">> -> await_closed(Socket);
                 <<"failure">> -> gen_tcp:close(Socket);

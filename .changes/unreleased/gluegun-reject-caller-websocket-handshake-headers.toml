@@ -1,0 +1,10 @@
+package = "gluegun"
+kind = "Fixed"
+body = '''
+Reject caller WebSocket handshake headers owned by Gun.
+
+WebSocket upgrades return `InvalidOptions` before dispatch if caller headers
+include Gun's handshake fields. Use `with_subprotocols` and `with_compress`
+to configure protocol and compression negotiation. Other headers, including
+`authorization` and `origin`, remain supported.
+'''
