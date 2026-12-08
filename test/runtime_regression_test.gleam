@@ -7,6 +7,63 @@ import gluegun/message
 import gluegun/request
 import gluegun/tls
 
+pub fn await_body_times_out_when_paced_chunks_exceed_total_budget_test() -> Nil {
+  paced_body(False, True)
+}
+
+pub fn await_body_collects_paced_bytes_within_budget_test() -> Nil {
+  paced_body(False, False)
+}
+
+pub fn await_body_collects_paced_bytes_before_trailers_test() -> Nil {
+  paced_body(True, False)
+}
+
+fn paced_body(trailers: Bool, expires: Bool) -> Nil {
+  let assert Ok(Nil) =
+    with_paced_body(trailers, fn(port, peer) {
+      let assert Ok(connection) =
+        connection.options()
+        |> connection.with_protocols([connection.Http1])
+        |> connection.open(host: "127.0.0.1", port: port)
+      with_connection(connection, fn() {
+        let assert Ok(connection.Http1) =
+          connection.await_up(connection, timeout())
+        let assert Ok(stream) =
+          request.request(
+            connection,
+            http.Get,
+            "/",
+            [],
+            <<>>,
+            request.options(),
+          )
+        let assert Ok(message.Response(fin.NoFin, 200, _)) =
+          message.await(connection, stream, timeout())
+        start_paced_body(peer)
+        let assert Ok(budget) =
+          connection.milliseconds(case expires {
+            True -> 350
+            False -> 2000
+          })
+        let result = message.await_body(connection, stream, budget)
+        case expires {
+          True -> {
+            let assert Error(error.Timeout) = result
+            Nil
+          }
+          False -> {
+            let assert Ok(<<0, 255, 1, 128, 2, 3>>) = result
+            Nil
+          }
+        }
+        let assert Ok(Nil) = connection.terminate(connection)
+        assert_released(connection)
+      })
+    })
+  Nil
+}
+
 pub fn tls_http2_alpn_cancel_sends_rst_cancel_and_reuses_the_connection_test() -> Nil {
   let assert Ok(Nil) =
     with_tls_cancel_server(fn(port, cas) {
@@ -344,6 +401,17 @@ fn with_response(
   response: BitArray,
   callback: fn(Int) -> Result(Nil, error.GluegunError),
 ) -> Result(Nil, error.GluegunError)
+
+type PacedBodyPeer
+
+@external(erlang, "gluegun_runtime_regression_test", "with_paced_body")
+fn with_paced_body(
+  trailers: Bool,
+  callback: fn(Int, PacedBodyPeer) -> Result(Nil, error.GluegunError),
+) -> Result(Nil, error.GluegunError)
+
+@external(erlang, "gluegun_runtime_regression_test", "start_paced_body")
+fn start_paced_body(peer: PacedBodyPeer) -> Nil
 
 type PayloadServer
 
