@@ -466,7 +466,19 @@ assert_no_stream_messages(Conn) ->
     after 0 -> ok end.
 
 check(Fun) ->
-    try Fun(), {ok, nil}
-    catch Class:Reason:Stack ->
-        {error, iolist_to_binary(io_lib:format("~p:~p at ~p", [Class, Reason, Stack]))}
+    {Pid, Monitor} = spawn_monitor(fun() ->
+        Result = try Fun(), {ok, nil}
+        catch Class:Reason:Stack ->
+            {error, iolist_to_binary(io_lib:format("~p:~p at ~p", [Class, Reason, Stack]))}
+        end,
+        exit({check_result, Result})
+    end),
+    receive
+        {'DOWN', Monitor, process, Pid, {check_result, Result}} -> Result;
+        {'DOWN', Monitor, process, Pid, Reason} ->
+            {error, iolist_to_binary(io_lib:format("exit:~p", [Reason]))}
+    after 10000 ->
+        exit(Pid, kill),
+        demonitor(Monitor, [flush]),
+        {error, <<"check_timeout">>}
     end.

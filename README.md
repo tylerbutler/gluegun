@@ -1,5 +1,7 @@
 # Gluegun
 
+> **Fork `gleam-br/gluegun`:** Mantido para o monorepo `fvideen.com.br` sobre Erlang/OTP 28+, integrando os PRs `#205`, `#206`, `#208`, `#209`, `#210`, `#211`, `#212`, `#213`, `#214`, `#215` e `#216` na branch `main`, preservando `:logger` OTP nativo.
+
 [![Hex version](https://img.shields.io/hexpm/v/gluegun)](https://hex.pm/packages/gluegun)
 [![Docs](https://img.shields.io/badge/docs-gluegun.tylerbutler.com-ffaff3)](https://gluegun.tylerbutler.com/)
 [![CI](https://github.com/tylerbutler/gluegun/actions/workflows/ci.yml/badge.svg)](https://github.com/tylerbutler/gluegun/actions/workflows/ci.yml)

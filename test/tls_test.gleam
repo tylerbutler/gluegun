@@ -434,11 +434,6 @@ fn assert_tcp_tls_rejected(options: connection.ConnectOptions) -> Nil {
   Nil
 }
 
-@external(erlang, "gluegun_ws_close_test", "with_unopened_server")
-fn with_unopened_server(
-  callback: fn(Int, process.Pid) -> Result(Nil, error.GluegunError),
-) -> Result(Nil, error.GluegunError)
-
 pub fn applies_the_secure_baseline_when_tls_is_used_and_no_options_are_set_test() -> Nil {
   let options =
     connection.options()

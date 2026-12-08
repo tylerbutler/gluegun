@@ -274,6 +274,7 @@ pub fn detailed_await_upgrade_preserves_timeout_test() -> Nil {
     websocket.await_upgrade_detailed(connection, stream, timeout(0))
   Nil
 }
+
 pub fn connect_rejects_another_reply_to_before_opening_test() -> Nil {
   rejects_another_reply_to(Connect, timeout(50))
 }

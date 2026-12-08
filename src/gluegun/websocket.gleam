@@ -411,7 +411,13 @@ pub fn upgrade_before_deadline(
   options: Options,
   deadline: Option(Int),
 ) -> Result(#(Stream, Handshake), error.GluegunError) {
-  upgrade_before_deadline_detailed(connection, protocol, path, options, deadline)
+  upgrade_before_deadline_detailed(
+    connection,
+    protocol,
+    path,
+    options,
+    deadline,
+  )
   |> result.map_error(legacy_upgrade_error)
 }
 
@@ -763,7 +769,12 @@ pub fn await_upgrade_detailed(
   timeout timeout: Timeout,
 ) -> Result(Handshake, UpgradeError) {
   let deadline = connection.deadline(timeout)
-  await_upgrade_next(connection, stream, deadline, connection.remaining(deadline))
+  await_upgrade_next(
+    connection,
+    stream,
+    deadline,
+    connection.remaining(deadline),
+  )
 }
 
 /// Await an upgrade using an existing deadline.

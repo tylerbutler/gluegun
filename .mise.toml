@@ -1,5 +1,5 @@
 [tools]
-erlang = "27.2.1"
+erlang = "28"
 gleam = "1.19.2"
 just = "1.38.0"
 node = "24.19.0"

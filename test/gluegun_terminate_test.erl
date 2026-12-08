@@ -158,7 +158,7 @@ with_stalled_tls(Callback) ->
             try
                 %% ClientHello proves Gun reached a blocking TLS handshake.
                 {ok, _} = gen_tcp:recv(Socket, 0, 2000),
-                {error, closed} = gen_tcp:recv(Socket, 0, 2000)
+                await_tls_socket_closed(Socket, erlang:monotonic_time(millisecond) + 2000)
             after gen_tcp:close(Socket)
             end
         end),
@@ -242,4 +242,12 @@ stop(Pid) ->
 await_down(Pid, Monitor) ->
     receive {'DOWN', Monitor, process, Pid, _} -> ok
     after 1000 -> error({process_not_reaped, Pid})
+    end.
+
+await_tls_socket_closed(Socket, Deadline) ->
+    Remaining = max(0, Deadline - erlang:monotonic_time(millisecond)),
+    case gen_tcp:recv(Socket, 0, Remaining) of
+        {error, closed} -> ok;
+        {ok, <<21, _/binary>>} -> await_tls_socket_closed(Socket, Deadline);
+        Other -> error({unexpected_stalled_tls_recv, Other})
     end.
