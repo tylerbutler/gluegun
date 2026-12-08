@@ -18,6 +18,14 @@ They accept an absent `reply_to` or the caller's PID. A different PID returns
 `InvalidOptions` before opening a connection, even with an `Infinity` timeout.
 To receive in another process, use the low-level upgrade flow below.
 
+`with_timeout` sets one setup budget for readiness and upgrade. It starts just
+before the connection opens. An exhausted budget returns `Timeout` without
+dispatching an upgrade, and `Infinity` allows an unlimited wait. The configured
+timeout remains the default for each receive and for close; setup does not
+reduce it. Preparation, mailbox scans, scheduling, and cleanup can add elapsed
+time. On setup failure, Gluegun returns the original error and uses a separate
+supervisor-stop allowance to release the connection.
+
 :::caution[HTTP/2 not supported]
 Gun does not support WebSocket over HTTP/2 (RFC 8441).
 `websocket.upgrade(conn, protocol, path, headers, options)` rejects `Http2`

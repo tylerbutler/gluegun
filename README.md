@@ -404,6 +404,11 @@ For a short exchange, `with_socket` does this teardown for you. It opens the
 socket, runs your callback, then closes the WebSocket and its connection. A
 callback error takes precedence over a cleanup error.
 
+`websocket.with_timeout` gives readiness and upgrade one shared setup budget,
+starting just before the connection opens. Each default receive and close uses
+the configured timeout separately. `Infinity` permits unlimited setup; local
+preparation, scheduling, mailbox scans, and cleanup can add elapsed time.
+
 ```gleam
 import gleam/io
 import gleam/result

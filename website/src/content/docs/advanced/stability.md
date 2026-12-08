@@ -25,6 +25,11 @@ now limits the full body collection instead of restarting for each chunk.
 Callers that relied on the previous per-chunk idle timeout may now receive
 `Timeout` and should choose a suitable total budget or use `message.await`.
 
+The correction to the WebSocket setup timeout in issue #202 is a narrow 1.x
+exception: readiness and upgrade share one budget instead of each receiving
+the full timeout. Some connections that previously succeeded can now return
+`Timeout`. This exception does not change the other compatibility guarantees.
+
 The root `gluegun` facade supports a complete basic HTTP lifecycle. Use the
 named modules for request customization, streaming, and WebSockets.
 
